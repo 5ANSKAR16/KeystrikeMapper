@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KeyStrike Mapper</string>
+    <string name="accessibility_service_label">KeyStrike Input Engine</string>
+    <string name="accessibility_service_description">Translates connected USB or Bluetooth keyboard and mouse inputs into configured touchscreen actions for Free Fire through Android Accessibility gestures. Only active when enabled by the user.</string>
+    <string name="nav_profiles">Profiles</string>
+    <string name="nav_editor">Editor</string>
+    <string name="nav_mouse">Mouse</string>
+    <string name="nav_setup">Setup</string>
+    <string name="overlay_channel_name">KeyStrike Overlay Controller</string>
+    <string name="overlay_channel_desc">Keeps the floating keymapper HUD pill and pointer capture controller active while playing.</string>
+    <string name="overlay_notification_title">KeyStrike Mapper Active</string>
+    <string name="overlay_notification_text">Tap floating pill to toggle cursor capture, pause, or switch layout.</string>
+</resources>

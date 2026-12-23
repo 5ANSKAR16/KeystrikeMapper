@@ -1,0 +1,6 @@
+{
+  "name": "KeyStrike Mapper",
+  "description": "Free Fire keyboard and mouse keymapping utility with visual drag-and-drop editor, per-profile sensitivity tuning, floating overlay HUD, and authorized AccessibilityService gesture engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
