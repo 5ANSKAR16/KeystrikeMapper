@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
 
 object EngineRuntimeBridge {
+  private const val LAUNCH_GRACE_MS = 5000L
+
   private val _activeProfile = MutableStateFlow<MappingProfile?>(null)
   val activeProfile: StateFlow<MappingProfile?> = _activeProfile.asStateFlow()
 
@@ -44,6 +46,8 @@ object EngineRuntimeBridge {
   val isGameInForeground: StateFlow<Boolean> = _isGameInForeground.asStateFlow()
 
   private val _gameEnteredOnce = MutableStateFlow(false)
+  private var armedAtMs: Long = 0L
+
   private val _stopOverlaySignal = MutableStateFlow(0L)
   val stopOverlaySignal: StateFlow<Long> = _stopOverlaySignal.asStateFlow()
 
@@ -54,6 +58,15 @@ object EngineRuntimeBridge {
   val onProfileSwitchedFromOverlay: StateFlow<String?> = _onProfileSwitchedFromOverlay.asStateFlow()
 
   private var serviceRef: WeakReference<KeyStrikeAccessibilityService>? = null
+
+  private val transientSystemPackages = setOf(
+    "com.android.systemui",
+    "com.google.android.gms",
+    "com.google.android.play.games",
+    "com.google.android.inputmethod.latin",
+    "com.samsung.android.honeyboard",
+    "android"
+  )
 
   fun attachAccessibilityService(service: KeyStrikeAccessibilityService) {
     serviceRef = WeakReference(service)
@@ -78,10 +91,12 @@ object EngineRuntimeBridge {
     _overlaySettings.value = settings
   }
 
-  fun armGameSession(packageName: String, gameName: String) {
+  fun armGameSession(packageName: String, gameName: String, nowMs: Long = System.currentTimeMillis()) {
     _armedGamePackage.value = packageName
     _armedGameName.value = gameName
-    _isGameInForeground.value = false
+    armedAtMs = nowMs
+    // Start active immediately with a launch grace period so missed window events never swallow keys
+    _isGameInForeground.value = true
     _gameEnteredOnce.value = false
     _isPaused.value = false
     _isCursorHidden.value = false
@@ -95,6 +110,7 @@ object EngineRuntimeBridge {
     _armedGameName.value = null
     _isGameInForeground.value = false
     _gameEnteredOnce.value = false
+    armedAtMs = 0L
     _isPointerCaptured.value = false
     _isCursorHidden.value = false
     if (stopOverlay) {
@@ -111,12 +127,14 @@ object EngineRuntimeBridge {
     return false
   }
 
-  fun onWindowPackageChanged(packageName: String, ownPackageName: String) {
+  fun onWindowPackageChanged(
+    packageName: String,
+    ownPackageName: String,
+    nowMs: Long = System.currentTimeMillis()
+  ) {
     val armed = _armedGamePackage.value ?: return
     if (!_overlaySettings.value.scopedGameOnly) return
-
-    // Ignore transient system bars / notification shade while playing
-    if (packageName == "com.android.systemui" || packageName.isBlank()) return
+    if (packageName.isBlank() || packageName in transientSystemPackages) return
 
     if (matchesArmedGame(packageName)) {
       _isGameInForeground.value = true
@@ -125,13 +143,33 @@ object EngineRuntimeBridge {
       return
     }
 
-    // If user returned to KeyStrike Mapper or switched to launcher / another app after launching the game: stop immediately
-    if (_gameEnteredOnce.value && packageName != ownPackageName) {
-      disarmSession(stopOverlay = true)
-    } else if (_gameEnteredOnce.value && packageName == ownPackageName) {
-      // User returned straight to KeyStrike Mapper from the game -> stop overlay & working
+    // While inside the initial launch grace window, ignore intermediate transition packages
+    if (!_gameEnteredOnce.value && (nowMs - armedAtMs) < LAUNCH_GRACE_MS) {
+      return
+    }
+
+    // Ignore our own overlay service package when cursor capture has focus or before game enters once
+    if (packageName == ownPackageName && (_isCursorHidden.value || !_gameEnteredOnce.value)) {
+      return
+    }
+
+    // User actually left or closed the game -> stop overlay & mapping immediately
+    if (_gameEnteredOnce.value || (nowMs - armedAtMs) >= LAUNCH_GRACE_MS) {
       disarmSession(stopOverlay = true)
     }
+  }
+
+  /**
+   * Called on key/mouse events when AccessibilityService can inspect rootInActiveWindow.
+   * Ensures missed window-state transitions never leave key inputs permanently disabled.
+   */
+  fun syncActiveWindowPackage(
+    activeWindowPackage: String?,
+    ownPackageName: String,
+    nowMs: Long = System.currentTimeMillis()
+  ) {
+    if (activeWindowPackage.isNullOrBlank() || activeWindowPackage == ownPackageName) return
+    onWindowPackageChanged(activeWindowPackage, ownPackageName, nowMs)
   }
 
   fun isEngineAllowedToRun(): Boolean {

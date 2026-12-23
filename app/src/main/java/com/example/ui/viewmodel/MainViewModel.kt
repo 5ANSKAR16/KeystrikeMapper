@@ -316,6 +316,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
 
+    if (!SystemIntegrationHelper.isAccessibilityServiceEnabled(ctx)) {
+      toast("Enable KeyStrike Input Service in Setup first so keys work")
+      _uiState.value = _uiState.value.copy(currentTab = AppTab.SETUP)
+      return
+    }
+
     EngineRuntimeBridge.armGameSession(game.packageName, game.name)
     FloatingOverlayService.start(ctx)
     val launched = SystemIntegrationHelper.launchPackage(ctx, game.packageName)

@@ -263,6 +263,14 @@ fun SetupScreen(
             Text(if (state.isAccessibilityEnabled) "Enabled" else "Enable", style = MaterialTheme.typography.labelLarge)
           }
         }
+        if (!state.isAccessibilityEnabled) {
+          Spacer(Modifier.height(8.dp))
+          Text(
+            text = "Tip: If Android 13+ grays out the switch, open App Info → ⋮ (top right) → Allow restricted settings, then enable KeyStrike Input Engine.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+          )
+        }
       }
     }
 

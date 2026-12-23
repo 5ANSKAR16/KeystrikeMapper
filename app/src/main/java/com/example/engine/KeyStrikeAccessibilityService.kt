@@ -15,14 +15,24 @@ class KeyStrikeAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-      val pkg = event.packageName?.toString() ?: return
+    if (event == null) return
+    if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+      event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+    ) {
+      val pkg = event.packageName?.toString()
+        ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        ?: return
       EngineRuntimeBridge.onWindowPackageChanged(pkg, packageName)
     }
   }
 
   override fun onKeyEvent(event: KeyEvent?): Boolean {
     if (event == null || !::inputEngine.isInitialized) return false
+    // Ensure foreground package is synced before gating key input
+    val activePkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+    if (!activePkg.isNullOrBlank()) {
+      EngineRuntimeBridge.syncActiveWindowPackage(activePkg, packageName)
+    }
     return inputEngine.handleKeyEvent(event)
   }
 

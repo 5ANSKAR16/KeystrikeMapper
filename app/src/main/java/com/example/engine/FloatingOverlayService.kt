@@ -194,8 +194,32 @@ class FloatingOverlayService : Service() {
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+  private fun applyImmersiveFlags(params: WindowManager.LayoutParams) {
+    params.flags = params.flags or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      params.layoutInDisplayCutoutMode =
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      params.fitInsetsTypes = 0
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun applyImmersiveViewUi(view: View) {
+    view.systemUiVisibility = (
+      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        or View.SYSTEM_UI_FLAG_FULLSCREEN
+        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+      )
+  }
+
   private fun attachLabelsOverlay() {
     val view = KeycapOverlayView(this)
+    applyImmersiveViewUi(view)
     val params = WindowManager.LayoutParams(
       WindowManager.LayoutParams.MATCH_PARENT,
       WindowManager.LayoutParams.MATCH_PARENT,
@@ -206,6 +230,7 @@ class FloatingOverlayService : Service() {
         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
       PixelFormat.TRANSLUCENT
     )
+    applyImmersiveFlags(params)
     runCatching {
       windowManager.addView(view, params)
       labelsOverlayView = view
@@ -294,6 +319,7 @@ class FloatingOverlayService : Service() {
       x = dp(18)
       y = dp(72)
     }
+    applyImmersiveFlags(params)
 
     var startX = 0
     var startY = 0
@@ -370,12 +396,16 @@ class FloatingOverlayService : Service() {
 
       override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        applyImmersiveViewUi(this)
         pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           isFocusable = true
           isFocusableInTouchMode = true
           requestFocus()
-          post { runCatching { requestPointerCapture() } }
+          post {
+            applyImmersiveViewUi(this)
+            runCatching { requestPointerCapture() }
+          }
         }
       }
 
@@ -390,6 +420,11 @@ class FloatingOverlayService : Service() {
       }
 
       override fun onGenericMotionEvent(event: MotionEvent?): Boolean {
+        if (event == null) return false
+        return processPointerMotion(event, relative = false)
+      }
+
+      override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
         if (event == null) return false
         return processPointerMotion(event, relative = false)
       }
@@ -419,8 +454,12 @@ class FloatingOverlayService : Service() {
           }
           MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_DOWN -> {
             val state = event.buttonState
-            val pressed = state and activeButtons.inv()
-            activeButtons = state
+            val actionBtn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+              event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
+            ) event.actionButton else 0
+            val effectiveState = state or actionBtn
+            val pressed = effectiveState and activeButtons.inv()
+            activeButtons = effectiveState
             listOf(
               MotionEvent.BUTTON_PRIMARY,
               MotionEvent.BUTTON_SECONDARY,
@@ -434,8 +473,11 @@ class FloatingOverlayService : Service() {
           }
           MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.ACTION_UP -> {
             val state = event.buttonState
-            val released = activeButtons and state.inv()
-            activeButtons = state
+            val actionBtn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+              event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE
+            ) event.actionButton else 0
+            val released = (activeButtons and state.inv()) or actionBtn
+            activeButtons = state and actionBtn.inv()
             listOf(
               MotionEvent.BUTTON_PRIMARY,
               MotionEvent.BUTTON_SECONDARY,
@@ -461,9 +503,11 @@ class FloatingOverlayService : Service() {
       WindowManager.LayoutParams.MATCH_PARENT,
       overlayWindowType(),
       WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
       PixelFormat.TRANSLUCENT
     )
+    applyImmersiveFlags(params)
     runCatching {
       windowManager.addView(view, params)
       captureView = view

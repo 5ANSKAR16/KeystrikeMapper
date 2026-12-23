@@ -18,9 +18,7 @@ import com.example.data.model.BindingType
 import com.example.data.model.ControlNode
 import com.example.data.model.ControlType
 import com.example.data.model.InputBinding
-import com.example.data.model.MappingProfile
 import com.example.data.model.MouseActionMode
-import com.example.data.model.MouseLookConfig
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.pow
@@ -33,13 +31,15 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
 
   private val heldKeyCodes = mutableSetOf<Int>()
   private val activeHoldStrokes = mutableMapOf<String, GestureDescription.StrokeDescription>()
+  private val activeHoldKeepAlive = mutableMapOf<String, Runnable>()
   private val activeRepeatRunnables = mutableMapOf<String, Runnable>()
 
   // Virtual joystick vector state
   private var joystickStroke: GestureDescription.StrokeDescription? = null
+  private var joystickKeepAlive: Runnable? = null
   private var joystickCurrentX = 0f
   private var joystickCurrentY = 0f
-  private var activeJoystickNodeId: String? = null
+  private var activeJoystickNode: ControlNode? = null
 
   // Mouse-look camera state
   private var lookStroke: GestureDescription.StrokeDescription? = null
@@ -51,24 +51,44 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
   private var smoothDy = 0f
   private var lastLookEventMs = 0L
 
+  companion object {
+    fun normalizeKeyCode(keyCode: Int): Int = when (keyCode) {
+      KeyEvent.KEYCODE_SHIFT_RIGHT -> KeyEvent.KEYCODE_SHIFT_LEFT
+      KeyEvent.KEYCODE_CTRL_RIGHT -> KeyEvent.KEYCODE_CTRL_LEFT
+      KeyEvent.KEYCODE_ALT_RIGHT -> KeyEvent.KEYCODE_ALT_LEFT
+      else -> keyCode
+    }
+
+    fun matchesKey(binding: InputBinding, keyCode: Int): Boolean {
+      if (binding.type != BindingType.KEY) return false
+      return binding.code == keyCode || normalizeKeyCode(binding.code) == normalizeKeyCode(keyCode)
+    }
+
+    fun clampCoord(fraction: Float, maxSize: Float): Float {
+      val safeMax = maxSize.coerceAtLeast(2f)
+      return (fraction * safeMax).coerceIn(1f, safeMax - 1f)
+    }
+  }
+
   fun handleKeyEvent(event: KeyEvent): Boolean {
     val profile = EngineRuntimeBridge.activeProfile.value ?: return false
     val keyCode = event.keyCode
     val allowed = EngineRuntimeBridge.isEngineAllowedToRun()
 
-    // Dedicated Cursor Hide/Show hotkey (works whenever session is active)
+    // Dedicated Cursor Hide/Show hotkey
     val cursorBind = profile.mouseConfig.cursorToggleBinding
     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
-      cursorBind.type == BindingType.KEY && cursorBind.code == keyCode &&
+      matchesKey(cursorBind, keyCode) &&
       allowed && EngineRuntimeBridge.isOverlayRunning.value
     ) {
       EngineRuntimeBridge.toggleCursorHidden()
       return true
     }
 
-    // Release / capture hotkey always intercepted if overlay is active in game
+    // Release / capture hotkey
     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
-      keyCode == profile.mouseConfig.releaseKeyCode &&
+      (keyCode == profile.mouseConfig.releaseKeyCode ||
+        normalizeKeyCode(keyCode) == normalizeKeyCode(profile.mouseConfig.releaseKeyCode)) &&
       allowed && EngineRuntimeBridge.isOverlayRunning.value
     ) {
       val nowCaptured = EngineRuntimeBridge.togglePointerCapture()
@@ -93,10 +113,8 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
       return true
     }
 
-    // Match direct node bindings
-    val matched = profile.nodes.filter { node ->
-      node.primaryBinding.type == BindingType.KEY && node.primaryBinding.code == keyCode
-    }
+    // Match direct node bindings (with L/R modifier alias normalization)
+    val matched = profile.nodes.filter { node -> matchesKey(node.primaryBinding, keyCode) }
     if (matched.isEmpty()) return false
 
     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -174,7 +192,6 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
     val (w, h) = getDisplaySize()
     val now = android.os.SystemClock.uptimeMillis()
 
-    // Apply acceleration curve
     val accelMultiplier = if (cfg.accelerationEnabled) {
       when (cfg.accelCurve) {
         AccelCurve.LINEAR -> 1f + (magnitude / 45f) * (cfg.accelerationFactor - 1f)
@@ -184,43 +201,41 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
       }.coerceIn(0.6f, 3.6f)
     } else 1f
 
-    // Smoothing EMA
     val alpha = (1f - cfg.smoothing.coerceIn(0f, 0.88f))
     smoothDx = smoothDx + alpha * (rawDx * cfg.xSensitivity * accelMultiplier - smoothDx)
     val yRaw = if (cfg.invertY) -rawDy else rawDy
     smoothDy = smoothDy + alpha * (yRaw * cfg.ySensitivity * accelMultiplier - smoothDy)
 
-    val minX = cfg.regionLeft.coerceIn(0.05f, 0.90f) * w
-    val maxX = cfg.regionRight.coerceIn(0.10f, 0.98f) * w
-    val minY = cfg.regionTop.coerceIn(0.05f, 0.90f) * h
-    val maxY = cfg.regionBottom.coerceIn(0.10f, 0.98f) * h
+    val minX = clampCoord(cfg.regionLeft.coerceIn(0.05f, 0.90f), w)
+    val maxX = clampCoord(cfg.regionRight.coerceIn(0.10f, 0.98f), w)
+    val minY = clampCoord(cfg.regionTop.coerceIn(0.05f, 0.90f), h)
+    val maxY = clampCoord(cfg.regionBottom.coerceIn(0.10f, 0.98f), h)
     lookAnchorX = (minX + maxX) / 2f
     lookAnchorY = (minY + maxY) / 2f
 
-    // Reset stroke if idle or reaching edge of look region
     val edgeMargin = 18f
     val needReset = lookStroke == null ||
-      (now - lastLookEventMs > 260L) ||
+      (now - lastLookEventMs > 240L) ||
       lookCursorX + smoothDx <= minX + edgeMargin ||
       lookCursorX + smoothDx >= maxX - edgeMargin ||
       lookCursorY + smoothDy <= minY + edgeMargin ||
       lookCursorY + smoothDy >= maxY - edgeMargin
 
     if (needReset) {
+      val endX = (lookAnchorX + smoothDx).coerceIn(minX + edgeMargin, maxX - edgeMargin)
+      val endY = (lookAnchorY + smoothDy).coerceIn(minY + edgeMargin, maxY - edgeMargin)
       val path = Path().apply {
         moveTo(lookAnchorX, lookAnchorY)
-        val endX = (lookAnchorX + smoothDx).coerceIn(minX + edgeMargin, maxX - edgeMargin)
-        val endY = (lookAnchorY + smoothDy).coerceIn(minY + edgeMargin, maxY - edgeMargin)
         lineTo(endX, endY)
-        lookCursorX = endX
-        lookCursorY = endY
       }
+      lookCursorX = endX
+      lookCursorY = endY
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 40L, true)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 45L, true)
         lookStroke = stroke
-        dispatchStroke(stroke)
+        dispatchStroke(stroke, onReset = { lookStroke = null })
       } else {
-        dispatchStroke(GestureDescription.StrokeDescription(path, 0L, 40L))
+        dispatchStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
       }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val prev = lookStroke ?: return
@@ -233,9 +248,9 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
       lookCursorX = nextX
       lookCursorY = nextY
       runCatching {
-        val cont = prev.continueStroke(path, 0L, 28L, true)
+        val cont = prev.continueStroke(path, 0L, 35L, true)
         lookStroke = cont
-        dispatchStroke(cont)
+        dispatchStroke(cont, onReset = { lookStroke = null })
       }.onFailure {
         lookStroke = null
       }
@@ -256,8 +271,13 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
     heldKeyCodes.clear()
     activeRepeatRunnables.values.forEach { handler.removeCallbacks(it) }
     activeRepeatRunnables.clear()
+    activeHoldKeepAlive.values.forEach { handler.removeCallbacks(it) }
+    activeHoldKeepAlive.clear()
     activeHoldStrokes.clear()
+    joystickKeepAlive?.let { handler.removeCallbacks(it) }
+    joystickKeepAlive = null
     joystickStroke = null
+    activeJoystickNode = null
     lookStroke = null
   }
 
@@ -295,7 +315,6 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
         )
       }
       ControlType.MULTI_KEY -> {
-        // Dispatch primary point followed quickly by secondary combo taps
         dispatchTap(node.xFraction, node.yFraction, node.durationMs)
         val profile = EngineRuntimeBridge.activeProfile.value ?: return
         node.secondaryBindings.forEachIndexed { idx, binding ->
@@ -315,28 +334,48 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
 
   private fun triggerNodeUp(node: ControlNode) {
     activeRepeatRunnables.remove(node.id)?.let { handler.removeCallbacks(it) }
+    activeHoldKeepAlive.remove(node.id)?.let { handler.removeCallbacks(it) }
     val held = activeHoldStrokes.remove(node.id)
     if (held != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val (w, h) = getDisplaySize()
       val endPath = Path().apply {
-        moveTo(node.xFraction * w, node.yFraction * h)
+        moveTo(clampCoord(node.xFraction, w), clampCoord(node.yFraction, h))
       }
       runCatching {
-        val finish = held.continueStroke(endPath, 0L, 12L, false)
-        dispatchStroke(finish)
+        dispatchStroke(held.continueStroke(endPath, 0L, 12L, false))
       }
     }
   }
 
   private fun startHoldGesture(node: ControlNode) {
+    activeHoldKeepAlive.remove(node.id)?.let { handler.removeCallbacks(it) }
     val (w, h) = getDisplaySize()
-    val x = node.xFraction * w
-    val y = node.yFraction * h
+    val x = clampCoord(node.xFraction, w)
+    val y = clampCoord(node.yFraction, h)
     val path = Path().apply { moveTo(x, y) }
+
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val stroke = GestureDescription.StrokeDescription(path, 0L, 120L, true)
+      val stroke = GestureDescription.StrokeDescription(path, 0L, 95L, true)
       activeHoldStrokes[node.id] = stroke
-      dispatchStroke(stroke)
+      dispatchStroke(stroke, onReset = { activeHoldStrokes.remove(node.id) })
+
+      // Keep the touch alive continuously while the physical key/button stays pressed
+      val keepAlive = object : Runnable {
+        override fun run() {
+          val prev = activeHoldStrokes[node.id] ?: return
+          val keepPath = Path().apply { moveTo(x, y) }
+          runCatching {
+            val cont = prev.continueStroke(keepPath, 0L, 95L, true)
+            activeHoldStrokes[node.id] = cont
+            dispatchStroke(cont, onReset = { activeHoldStrokes.remove(node.id) })
+            handler.postDelayed(this, 75L)
+          }.onFailure {
+            activeHoldStrokes.remove(node.id)
+          }
+        }
+      }
+      activeHoldKeepAlive[node.id] = keepAlive
+      handler.postDelayed(keepAlive, 75L)
     } else {
       dispatchStroke(GestureDescription.StrokeDescription(path, 0L, 200L))
     }
@@ -361,7 +400,7 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
       InputBinding.key(KeyEvent.KEYCODE_S),
       InputBinding.key(KeyEvent.KEYCODE_D)
     )
-    return bindings.any { it.type == BindingType.KEY && it.code == keyCode }
+    return bindings.any { matchesKey(it, keyCode) }
   }
 
   private fun updateJoystick(node: ControlNode) {
@@ -371,10 +410,10 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
       InputBinding.key(KeyEvent.KEYCODE_S),
       InputBinding.key(KeyEvent.KEYCODE_D)
     )
-    val up = heldKeyCodes.contains(bindings[0].code)
-    val left = heldKeyCodes.contains(bindings[1].code)
-    val down = heldKeyCodes.contains(bindings[2].code)
-    val right = heldKeyCodes.contains(bindings[3].code)
+    val up = heldKeyCodes.any { matchesKey(bindings[0], it) }
+    val left = heldKeyCodes.any { matchesKey(bindings[1], it) }
+    val down = heldKeyCodes.any { matchesKey(bindings[2], it) }
+    val right = heldKeyCodes.any { matchesKey(bindings[3], it) }
 
     var dx = 0f
     var dy = 0f
@@ -384,14 +423,16 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
     if (down) dy += 1f
 
     val (w, h) = getDisplaySize()
-    val cx = node.xFraction * w
-    val cy = node.yFraction * h
+    val cx = clampCoord(node.xFraction, w)
+    val cy = clampCoord(node.yFraction, h)
     val radius = node.joystickRadiusFraction * minOf(w, h)
 
     if (dx == 0f && dy == 0f) {
+      joystickKeepAlive?.let { handler.removeCallbacks(it) }
+      joystickKeepAlive = null
       val prev = joystickStroke
       joystickStroke = null
-      activeJoystickNodeId = null
+      activeJoystickNode = null
       if (prev != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val releasePath = Path().apply {
           moveTo(joystickCurrentX, joystickCurrentY)
@@ -405,23 +446,24 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
     }
 
     val len = hypot(dx, dy).coerceAtLeast(1f)
-    val tx = cx + (dx / len) * radius
-    val ty = cy + (dy / len) * radius
+    val tx = (cx + (dx / len) * radius).coerceIn(1f, w - 1f)
+    val ty = (cy + (dy / len) * radius).coerceIn(1f, h - 1f)
 
-    if (joystickStroke == null || activeJoystickNodeId != node.id) {
+    if (joystickStroke == null || activeJoystickNode?.id != node.id) {
       val path = Path().apply {
         moveTo(cx, cy)
         lineTo(tx, ty)
       }
       joystickCurrentX = tx
       joystickCurrentY = ty
-      activeJoystickNodeId = node.id
+      activeJoystickNode = node
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L, true)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 85L, true)
         joystickStroke = stroke
-        dispatchStroke(stroke)
+        dispatchStroke(stroke, onReset = { joystickStroke = null })
+        scheduleJoystickKeepAlive()
       } else {
-        dispatchStroke(GestureDescription.StrokeDescription(path, 0L, 120L))
+        dispatchStroke(GestureDescription.StrokeDescription(path, 0L, 140L))
       }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val prev = joystickStroke ?: return
@@ -432,18 +474,42 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
       joystickCurrentX = tx
       joystickCurrentY = ty
       runCatching {
-        val cont = prev.continueStroke(path, 0L, 55L, true)
+        val cont = prev.continueStroke(path, 0L, 85L, true)
         joystickStroke = cont
-        dispatchStroke(cont)
+        dispatchStroke(cont, onReset = { joystickStroke = null })
       }.onFailure {
         joystickStroke = null
       }
     }
   }
 
+  private fun scheduleJoystickKeepAlive() {
+    joystickKeepAlive?.let { handler.removeCallbacks(it) }
+    val keep = object : Runnable {
+      override fun run() {
+        val prev = joystickStroke ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          val path = Path().apply { moveTo(joystickCurrentX, joystickCurrentY) }
+          runCatching {
+            val cont = prev.continueStroke(path, 0L, 85L, true)
+            joystickStroke = cont
+            dispatchStroke(cont, onReset = { joystickStroke = null })
+            handler.postDelayed(this, 68L)
+          }.onFailure {
+            joystickStroke = null
+          }
+        }
+      }
+    }
+    joystickKeepAlive = keep
+    handler.postDelayed(keep, 68L)
+  }
+
   private fun dispatchTap(xFraction: Float, yFraction: Float, durationMs: Long) {
     val (w, h) = getDisplaySize()
-    val path = Path().apply { moveTo(xFraction * w, yFraction * h) }
+    val path = Path().apply {
+      moveTo(clampCoord(xFraction, w), clampCoord(yFraction, h))
+    }
     dispatchStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(20L, 300L)))
   }
 
@@ -456,27 +522,42 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
   ) {
     val (w, h) = getDisplaySize()
     val path = Path().apply {
-      moveTo(startXFrac * w, startYFrac * h)
-      lineTo(endXFrac * w, endYFrac * h)
+      moveTo(clampCoord(startXFrac, w), clampCoord(startYFrac, h))
+      lineTo(clampCoord(endXFrac, w), clampCoord(endYFrac, h))
     }
     dispatchStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(50L, 1200L)))
   }
 
-  private fun dispatchStroke(stroke: GestureDescription.StrokeDescription) {
+  private fun dispatchStroke(
+    stroke: GestureDescription.StrokeDescription,
+    onReset: (() -> Unit)? = null
+  ) {
     val gesture = GestureDescription.Builder().addStroke(stroke).build()
-    service.dispatchGesture(gesture, null, null)
+    val callback = if (onReset != null) {
+      object : AccessibilityService.GestureResultCallback() {
+        override fun onCancelled(gestureDescription: GestureDescription?) {
+          onReset()
+        }
+      }
+    } else null
+    val ok = runCatching { service.dispatchGesture(gesture, callback, handler) }.getOrDefault(false)
+    if (!ok) {
+      onReset?.invoke()
+      EngineRuntimeBridge.recordAction("GESTURE BLOCKED")
+    }
   }
 
   private fun getDisplaySize(): Pair<Float, Float> {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       val bounds = windowManager.currentWindowMetrics.bounds
-      return bounds.width().toFloat() to bounds.height().toFloat()
+      return bounds.width().toFloat().coerceAtLeast(2f) to
+        bounds.height().toFloat().coerceAtLeast(2f)
     }
     val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
     val metrics = DisplayMetrics()
     @Suppress("DEPRECATION")
     display?.getRealMetrics(metrics)
-    return metrics.widthPixels.toFloat().coerceAtLeast(1f) to
-      metrics.heightPixels.toFloat().coerceAtLeast(1f)
+    return metrics.widthPixels.toFloat().coerceAtLeast(2f) to
+      metrics.heightPixels.toFloat().coerceAtLeast(2f)
   }
 }
