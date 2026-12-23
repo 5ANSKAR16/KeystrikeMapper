@@ -43,6 +43,7 @@ class FloatingOverlayService : Service() {
   private var pillView: LinearLayout? = null
   private var pillParams: WindowManager.LayoutParams? = null
   private var captureView: View? = null
+  private var captureParams: WindowManager.LayoutParams? = null
   private var labelsOverlayView: KeycapOverlayView? = null
   private var expanded = false
 
@@ -164,6 +165,7 @@ class FloatingOverlayService : Service() {
             v.pointerIcon = PointerIcon.getSystemIcon(this@FloatingOverlayService, PointerIcon.TYPE_NULL)
           }
         } else {
+          EngineRuntimeBridge.currentService()?.inputEngine?.releaseMouseLook()
           captureView?.let { v ->
             v.pointerIcon = PointerIcon.getSystemIcon(this@FloatingOverlayService, PointerIcon.TYPE_ARROW)
           }
@@ -389,10 +391,37 @@ class FloatingOverlayService : Service() {
 
   private fun attachCaptureLayer() {
     if (captureView != null) return
+    val useTinyCaptureWindow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+
+    val params = WindowManager.LayoutParams(
+      if (useTinyCaptureWindow) 1 else WindowManager.LayoutParams.MATCH_PARENT,
+      if (useTinyCaptureWindow) 1 else WindowManager.LayoutParams.MATCH_PARENT,
+      overlayWindowType(),
+      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+      PixelFormat.TRANSLUCENT
+    ).apply {
+      gravity = Gravity.TOP or Gravity.START
+      x = 0
+      y = 0
+    }
+    applyImmersiveFlags(params)
+
     val view = object : View(this) {
       private var lastMouseX = Float.NaN
       private var lastMouseY = Float.NaN
       private var activeButtons = 0
+
+      private fun resizeCaptureWindow(tiny: Boolean) {
+        val lp = captureParams ?: return
+        val targetSize = if (tiny) 1 else WindowManager.LayoutParams.MATCH_PARENT
+        if (lp.width != targetSize || lp.height != targetSize) {
+          lp.width = targetSize
+          lp.height = targetSize
+          runCatching { windowManager.updateViewLayout(this, lp) }
+        }
+      }
 
       override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -404,8 +433,36 @@ class FloatingOverlayService : Service() {
           requestFocus()
           post {
             applyImmersiveViewUi(this)
-            runCatching { requestPointerCapture() }
+            runCatching { requestPointerCapture() }.onFailure {
+              resizeCaptureWindow(tiny = false)
+            }
           }
+        }
+      }
+
+      override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+          EngineRuntimeBridge.isCursorHidden.value && !EngineRuntimeBridge.isPaused.value
+        ) {
+          post {
+            if (isAttachedToWindow && EngineRuntimeBridge.isCursorHidden.value) {
+              runCatching { requestPointerCapture() }
+            }
+          }
+        }
+      }
+
+      override fun onPointerCaptureChange(hasCapture: Boolean) {
+        super.onPointerCaptureChange(hasCapture)
+        if (hasCapture) {
+          lastMouseX = Float.NaN
+          lastMouseY = Float.NaN
+          resizeCaptureWindow(tiny = true)
+        } else if (EngineRuntimeBridge.isCursorHidden.value && !EngineRuntimeBridge.isPaused.value) {
+          // If the system denied/dropped pointer capture while user wants cursor hidden,
+          // expand fallback layer so mouse look still works via generic motion events.
+          resizeCaptureWindow(tiny = false)
         }
       }
 
@@ -426,6 +483,9 @@ class FloatingOverlayService : Service() {
 
       override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
         if (event == null) return false
+        val isMouse = (event.source and android.view.InputDevice.SOURCE_MOUSE) == android.view.InputDevice.SOURCE_MOUSE ||
+          (event.source and android.view.InputDevice.SOURCE_MOUSE_RELATIVE) == android.view.InputDevice.SOURCE_MOUSE_RELATIVE
+        if (!isMouse) return false
         return processPointerMotion(event, relative = false)
       }
 
@@ -436,8 +496,15 @@ class FloatingOverlayService : Service() {
             val dx: Float
             val dy: Float
             if (relative) {
-              dx = event.x
-              dy = event.y
+              val relX = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
+              val relY = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+              if (event.x != 0f || event.y != 0f) {
+                dx = event.x
+                dy = event.y
+              } else {
+                dx = relX
+                dy = relY
+              }
             } else {
               if (lastMouseX.isNaN()) {
                 lastMouseX = event.x
@@ -449,7 +516,9 @@ class FloatingOverlayService : Service() {
               lastMouseX = event.x
               lastMouseY = event.y
             }
-            engine.handleMouseDelta(dx, dy)
+            if (dx != 0f || dy != 0f) {
+              engine.handleMouseDelta(dx, dy)
+            }
             return true
           }
           MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_DOWN -> {
@@ -498,19 +567,10 @@ class FloatingOverlayService : Service() {
       }
     }
 
-    val params = WindowManager.LayoutParams(
-      WindowManager.LayoutParams.MATCH_PARENT,
-      WindowManager.LayoutParams.MATCH_PARENT,
-      overlayWindowType(),
-      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-      PixelFormat.TRANSLUCENT
-    )
-    applyImmersiveFlags(params)
     runCatching {
       windowManager.addView(view, params)
       captureView = view
+      captureParams = params
     }
   }
 
@@ -522,6 +582,7 @@ class FloatingOverlayService : Service() {
       runCatching { windowManager.removeView(v) }
     }
     captureView = null
+    captureParams = null
   }
 
   private fun createNotificationChannel() {

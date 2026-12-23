@@ -190,7 +190,7 @@ fun MouseScreen(
               color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-              text = "Press once to hide cursor & lock aim. Press again to show cursor.",
+              text = "Press ${cfg.cursorToggleBinding.label} to hide cursor & move camera with mouse while keeping all keys, clicks, and touch active. Press again to show cursor.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -217,4 +217,67 @@ class InputEngineLogicTest {
     assertTrue(ProfileJsonCodec.importFromJson("   ").isFailure)
     assertTrue(ProfileJsonCodec.importFromJson("{not-json}").isFailure)
   }
+
+  @Test
+  fun computeLookStep_movesWithinBoundsAndFlagsEdgeReanchor() {
+    val mid = KeyStrikeInputEngine.computeLookStep(
+      currentX = 700f,
+      currentY = 500f,
+      deltaX = 45f,
+      deltaY = -20f,
+      minX = 400f,
+      maxX = 1000f,
+      minY = 200f,
+      maxY = 800f,
+      edgeMargin = 18f
+    )
+    assertEquals(745f, mid.nextX, 0.001f)
+    assertEquals(480f, mid.nextY, 0.001f)
+    assertFalse(mid.needsReanchor)
+
+    val hitRight = KeyStrikeInputEngine.computeLookStep(
+      currentX = 950f,
+      currentY = 500f,
+      deltaX = 80f,
+      deltaY = 0f,
+      minX = 400f,
+      maxX = 1000f,
+      minY = 200f,
+      maxY = 800f,
+      edgeMargin = 18f
+    )
+    assertEquals(982f, hitRight.nextX, 0.001f)
+    assertEquals(500f, hitRight.nextY, 0.001f)
+    assertTrue(hitRight.needsReanchor)
+
+    val hitTop = KeyStrikeInputEngine.computeLookStep(
+      currentX = 700f,
+      currentY = 225f,
+      deltaX = 0f,
+      deltaY = -40f,
+      minX = 400f,
+      maxX = 1000f,
+      minY = 200f,
+      maxY = 800f,
+      edgeMargin = 18f
+    )
+    assertEquals(218f, hitTop.nextY, 0.001f)
+    assertTrue(hitTop.needsReanchor)
+
+    // Tiny region collapses cleanly to midpoint without crashing
+    val tiny = KeyStrikeInputEngine.computeLookStep(
+      currentX = 500f,
+      currentY = 500f,
+      deltaX = 10f,
+      deltaY = 10f,
+      minX = 495f,
+      maxX = 505f,
+      minY = 495f,
+      maxY = 505f,
+      edgeMargin = 18f
+    )
+    assertEquals(500f, tiny.nextX, 0.001f)
+    assertEquals(500f, tiny.nextY, 0.001f)
+    assertTrue(tiny.needsReanchor)
+  }
 }
