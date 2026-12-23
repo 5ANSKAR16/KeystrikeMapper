@@ -578,7 +578,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun commitNodePosition(nodeId: String) {
-    val node = _uiState.value.activeProfile?.nodes?.firstOrNull { it.id == nodeId } ?: return
+    val active = _uiState.value.activeProfile ?: return
+    val node = active.nodes.firstOrNull { it.id == nodeId } ?: return
+    EngineRuntimeBridge.updateProfiles(_uiState.value.profiles, active)
     viewModelScope.launch { repository.upsertNode(node) }
   }
 
@@ -619,6 +621,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveActiveLayoutNow() {
     val active = _uiState.value.activeProfile ?: return
+    EngineRuntimeBridge.updateProfiles(_uiState.value.profiles, active)
     viewModelScope.launch {
       repository.saveProfile(active)
       toast("Saved ${active.name}")

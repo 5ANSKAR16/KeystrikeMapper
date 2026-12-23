@@ -203,6 +203,74 @@ fun NodeInspectorPanel(
       )
     }
 
+    // Tap vs Hold toggle for standard buttons (editable anytime even after saving)
+    if (node.type == ControlType.SINGLE_TAP || node.type == ControlType.HOLD) {
+      Spacer(Modifier.height(12.dp))
+      Text(
+        text = "TRIGGER MODE (TAP / HOLD)",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.secondary
+      )
+      Spacer(Modifier.height(6.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        FilterChip(
+          selected = node.type == ControlType.SINGLE_TAP,
+          onClick = { onUpdate(node.copy(type = ControlType.SINGLE_TAP, repeatWhileHeld = false)) },
+          label = { Text("Tap (Press)", style = MaterialTheme.typography.labelMedium) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.secondary
+          ),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("node_mode_tap_chip")
+        )
+        FilterChip(
+          selected = node.type == ControlType.HOLD,
+          onClick = { onUpdate(node.copy(type = ControlType.HOLD)) },
+          label = { Text("Hold (While Down)", style = MaterialTheme.typography.labelMedium) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.primary
+          ),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("node_mode_hold_chip")
+        )
+      }
+      if (node.type == ControlType.SINGLE_TAP) {
+        Spacer(Modifier.height(4.dp))
+        LabeledSlider(
+          label = "Tap Duration",
+          valueText = "${node.durationMs}ms",
+          value = node.durationMs.toFloat(),
+          range = 25f..260f,
+          onValueChange = { onUpdate(node.copy(durationMs = it.toLong())) }
+        )
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Text(
+            text = "Continuous hold (switch on for rapid-tap)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+          )
+          Switch(
+            checked = node.repeatWhileHeld,
+            onCheckedChange = { onUpdate(node.copy(repeatWhileHeld = it)) },
+            modifier = Modifier.testTag("node_repeat_switch")
+          )
+        }
+      }
+    }
+
     // Independent Mouse Action Mode for LMB / RMB
     if (node.type == ControlType.LEFT_CLICK || node.type == ControlType.RIGHT_CLICK) {
       Spacer(Modifier.height(12.dp))
@@ -323,18 +391,18 @@ fun NodeInspectorPanel(
     // Appearance: Shape & Accent
     Spacer(Modifier.height(6.dp))
     Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically
     ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        NodeShape.entries.forEach { shape ->
-          FilterChip(
-            selected = node.shape == shape,
-            onClick = { onUpdate(node.copy(shape = shape)) },
-            label = { Text(shape.displayName, style = MaterialTheme.typography.labelSmall) }
-          )
-        }
+      NodeShape.entries.forEach { shape ->
+        FilterChip(
+          selected = node.shape == shape,
+          onClick = { onUpdate(node.copy(shape = shape)) },
+          label = { Text(shape.displayName, style = MaterialTheme.typography.labelSmall) }
+        )
       }
     }
     Spacer(Modifier.height(6.dp))

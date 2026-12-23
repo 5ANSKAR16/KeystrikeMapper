@@ -57,8 +57,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +120,11 @@ fun EditorScreen(
 ) {
   val profile = state.activeProfile
   var draggingNodeId by remember { mutableStateOf<String?>(null) }
+  val dragPositions = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+  val currentNodes by rememberUpdatedState(profile?.nodes ?: emptyList())
+  val currentOnMove by rememberUpdatedState(onMoveNode)
+  val currentOnCommit by rememberUpdatedState(onCommitNode)
+  val currentOnSelect by rememberUpdatedState(onSelectNode)
 
   // Zero-permission Android Photo Picker to import user's own Free Fire HUD screenshot
   val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -137,7 +145,7 @@ fun EditorScreen(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .verticalScroll(rememberScrollState())
+      .verticalScroll(rememberScrollState(), enabled = draggingNodeId == null)
       .padding(horizontal = 14.dp, vertical = 10.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp)
   ) {
@@ -275,6 +283,7 @@ fun EditorScreen(
 
         // Grid, Mouse-Look Region & Custom Swipe Vector Paths
         val draggingNode = profile.nodes.firstOrNull { it.id == draggingNodeId }
+        val draggingCoords = draggingNode?.let { dragPositions[it.id] ?: (it.xFraction to it.yFraction) }
         Canvas(modifier = Modifier.fillMaxSize()) {
           val w = size.width
           val h = size.height
@@ -336,9 +345,9 @@ fun EditorScreen(
           }
 
           // Live snapping guides while dragging a control
-          if (draggingNode != null) {
-            val dx = draggingNode.xFraction * w
-            val dy = draggingNode.yFraction * h
+          if (draggingCoords != null) {
+            val dx = draggingCoords.first * w
+            val dy = draggingCoords.second * h
             drawLine(
               color = TacticalAmber.copy(alpha = 0.75f),
               start = Offset(dx, 0f),
@@ -372,85 +381,121 @@ fun EditorScreen(
 
         // Draggable Virtual Control Nodes
         profile.nodes.forEach { node ->
-          val isSelected = node.id == state.selectedNodeId
-          val visualSizeDp = (node.sizeDp * 0.72f).dp.coerceIn(28.dp, 68.dp)
-          val visualSizePx = with(density) { visualSizeDp.toPx() }
-          val posX = (node.xFraction * widthPx - visualSizePx / 2f).roundToInt()
-          val posY = (node.yFraction * heightPx - visualSizePx / 2f).roundToInt()
-          val accent = node.accent.toColor()
-          val nodeShape: Shape = when (node.shape) {
-            NodeShape.CIRCLE, NodeShape.RING -> CircleShape
-            NodeShape.HEX -> CutCornerShape(26)
-            NodeShape.PILL -> RoundedCornerShape(10.dp)
-          }
+          key(node.id) {
+            val isSelected = node.id == state.selectedNodeId
+            val effectiveCoords = dragPositions[node.id] ?: (node.xFraction to node.yFraction)
+            val visualSizeDp = (node.sizeDp * 0.72f).dp.coerceIn(32.dp, 68.dp)
+            val visualSizePx = with(density) { visualSizeDp.toPx() }
+            val posX = (effectiveCoords.first * widthPx - visualSizePx / 2f).roundToInt()
+            val posY = (effectiveCoords.second * heightPx - visualSizePx / 2f).roundToInt()
+            val accent = node.accent.toColor()
+            val nodeShape: Shape = when (node.shape) {
+              NodeShape.CIRCLE, NodeShape.RING -> CircleShape
+              NodeShape.HEX -> CutCornerShape(26)
+              NodeShape.PILL -> RoundedCornerShape(10.dp)
+            }
+            val modeTag = when (node.type) {
+              ControlType.HOLD -> "HOLD"
+              ControlType.SINGLE_TAP -> "TAP"
+              ControlType.LEFT_CLICK, ControlType.RIGHT_CLICK ->
+                if (node.mouseActionMode == com.example.data.model.MouseActionMode.HOLD ||
+                  node.mouseActionMode == com.example.data.model.MouseActionMode.FIRE
+                ) "HOLD" else "TAP"
+              else -> null
+            }
 
-          Box(
-            modifier = Modifier
-              .offset { IntOffset(posX, posY) }
-              .size(visualSizeDp)
-              .alpha(node.opacity.coerceIn(0.45f, 1.0f))
-              .clip(nodeShape)
-              .background(
-                if (isSelected) accent.copy(alpha = 0.34f)
-                else if (node.shape == NodeShape.RING) Color(0x550B0E14)
-                else Color(0xBA0B0E14)
-              )
-              .border(
-                width = if (isSelected) 2.5.dp else 1.4.dp,
-                color = if (isSelected) Color.White else accent,
-                shape = nodeShape
-              )
-              .pointerInput(node.id, widthPx, heightPx) {
-                detectDragGestures(
-                  onDragStart = {
-                    draggingNodeId = node.id
-                    onSelectNode(node.id)
-                  },
-                  onDragEnd = {
-                    draggingNodeId = null
-                    onCommitNode(node.id)
-                  },
-                  onDragCancel = {
-                    draggingNodeId = null
-                    onCommitNode(node.id)
-                  },
-                  onDrag = { change, dragAmount ->
-                    change.consume()
-                    val latest = profile.nodes.firstOrNull { it.id == node.id } ?: node
-                    val nextX = (latest.xFraction + dragAmount.x / widthPx).coerceIn(0.03f, 0.97f)
-                    val nextY = (latest.yFraction + dragAmount.y / heightPx).coerceIn(0.03f, 0.97f)
-                    onMoveNode(node.id, nextX, nextY)
-                  }
+            Box(
+              modifier = Modifier
+                .offset { IntOffset(posX, posY) }
+                .size(visualSizeDp)
+                .alpha(node.opacity.coerceIn(0.45f, 1.0f))
+                .clip(nodeShape)
+                .background(
+                  if (isSelected) accent.copy(alpha = 0.34f)
+                  else if (node.shape == NodeShape.RING) Color(0x550B0E14)
+                  else Color(0xBA0B0E14)
                 )
+                .border(
+                  width = if (isSelected) 2.5.dp else 1.4.dp,
+                  color = if (isSelected) Color.White else accent,
+                  shape = nodeShape
+                )
+                .pointerInput(node.id, widthPx, heightPx) {
+                  detectDragGestures(
+                    onDragStart = {
+                      val latest = currentNodes.firstOrNull { it.id == node.id } ?: node
+                      dragPositions[node.id] = latest.xFraction to latest.yFraction
+                      draggingNodeId = node.id
+                      currentOnSelect(node.id)
+                    },
+                    onDragEnd = {
+                      val finalPos = dragPositions.remove(node.id)
+                      if (finalPos != null) {
+                        currentOnMove(node.id, finalPos.first, finalPos.second)
+                      }
+                      draggingNodeId = null
+                      currentOnCommit(node.id)
+                    },
+                    onDragCancel = {
+                      val finalPos = dragPositions.remove(node.id)
+                      if (finalPos != null) {
+                        currentOnMove(node.id, finalPos.first, finalPos.second)
+                      }
+                      draggingNodeId = null
+                      currentOnCommit(node.id)
+                    },
+                    onDrag = { change, dragAmount ->
+                      change.consume()
+                      val current = dragPositions[node.id]
+                        ?: currentNodes.firstOrNull { it.id == node.id }?.let { it.xFraction to it.yFraction }
+                        ?: (node.xFraction to node.yFraction)
+                      val nextX = (current.first + dragAmount.x / widthPx).coerceIn(0.03f, 0.97f)
+                      val nextY = (current.second + dragAmount.y / heightPx).coerceIn(0.03f, 0.97f)
+                      dragPositions[node.id] = nextX to nextY
+                      currentOnMove(node.id, nextX, nextY)
+                    }
+                  )
+                }
+                .clickable { currentOnSelect(node.id) }
+                .testTag("editor_node_${node.id}"),
+              contentAlignment = Alignment.Center
+            ) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                  text = node.primaryBinding.label,
+                  style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (node.type == ControlType.JOYSTICK) 9.sp else 8.sp
+                  ),
+                  color = if (isSelected) Color.White else accent,
+                  textAlign = TextAlign.Center,
+                  maxLines = 1
+                )
+                Text(
+                  text = node.label.take(4),
+                  style = MaterialTheme.typography.labelSmall.copy(fontSize = 6.5.sp),
+                  color = Color.White.copy(alpha = 0.85f),
+                  maxLines = 1
+                )
+                if (modeTag != null && node.sizeDp >= 44f) {
+                  Text(
+                    text = modeTag,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                      fontSize = 5.5.sp,
+                      fontWeight = FontWeight.Bold
+                    ),
+                    color = if (modeTag == "HOLD") TacticalAmber else HudCyan,
+                    maxLines = 1
+                  )
+                }
               }
-              .clickable { onSelectNode(node.id) }
-              .testTag("editor_node_${node.id}"),
-            contentAlignment = Alignment.Center
-          ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text(
-                text = node.primaryBinding.label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontFamily = JetBrainsMonoFamily,
-                  fontWeight = FontWeight.Bold,
-                  fontSize = if (node.type == ControlType.JOYSTICK) 9.sp else 8.sp
-                ),
-                color = if (isSelected) Color.White else accent,
-                textAlign = TextAlign.Center,
-                maxLines = 1
-              )
-              Text(
-                text = node.label.take(4),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 6.5.sp),
-                color = Color.White.copy(alpha = 0.85f),
-                maxLines = 1
-              )
             }
           }
         }
 
         // Live Coordinate HUD badge during drag
-        if (draggingNode != null) {
+        if (draggingNode != null && draggingCoords != null) {
           Surface(
             modifier = Modifier
               .align(Alignment.TopCenter)
@@ -460,7 +505,7 @@ fun EditorScreen(
             border = BorderStroke(1.dp, TacticalAmber)
           ) {
             Text(
-              text = "${draggingNode.label}  X:${(draggingNode.xFraction * 100).toInt()}%  Y:${(draggingNode.yFraction * 100).toInt()}%",
+              text = "${draggingNode.label}  X:${(draggingCoords.first * 100).toInt()}%  Y:${(draggingCoords.second * 100).toInt()}%",
               style = MaterialTheme.typography.labelSmall,
               color = TacticalAmber,
               modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

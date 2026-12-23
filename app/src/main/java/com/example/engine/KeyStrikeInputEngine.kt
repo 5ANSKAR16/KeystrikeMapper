@@ -325,7 +325,7 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
         enqueueTap(node.id, node.xFraction, node.yFraction, node.durationMs)
       }
       ControlType.HOLD -> {
-        startHoldSlot(node)
+        if (node.repeatWhileHeld) startRapidTap(node) else startHoldSlot(node)
       }
       ControlType.LEFT_CLICK, ControlType.RIGHT_CLICK -> {
         when (node.mouseActionMode) {

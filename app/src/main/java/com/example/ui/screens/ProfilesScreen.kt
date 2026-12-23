@@ -170,7 +170,7 @@ fun ProfilesScreen(
 
           Column {
             Text(
-              text = "KEYSTRIKE MAPPER v2.2",
+              text = "KEYSTRIKE MAPPER v2.3",
               style = MaterialTheme.typography.headlineMedium,
               color = MaterialTheme.colorScheme.onBackground
             )
