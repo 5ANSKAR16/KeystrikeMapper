@@ -15,7 +15,10 @@ class KeyStrikeAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // Only key filtering and gesture dispatch are used.
+    if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+      val pkg = event.packageName?.toString() ?: return
+      EngineRuntimeBridge.onWindowPackageChanged(pkg, packageName)
+    }
   }
 
   override fun onKeyEvent(event: KeyEvent?): Boolean {

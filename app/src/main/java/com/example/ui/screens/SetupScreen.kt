@@ -56,6 +56,8 @@ fun SetupScreen(
   onRefresh: () -> Unit,
   onToggleOverlay: () -> Unit,
   onTogglePause: () -> Unit,
+  onStopSession: () -> Unit,
+  onScopedGameOnlyChange: (Boolean) -> Unit,
   onOpacityChange: (Float) -> Unit,
   onShowLabelsChange: (Boolean) -> Unit,
   onAutoCollapseChange: (Boolean) -> Unit,
@@ -157,6 +159,63 @@ fun SetupScreen(
               )
               Spacer(Modifier.width(4.dp))
               Text(if (state.isPaused) "Resume" else "Pause", style = MaterialTheme.typography.labelLarge)
+            }
+          }
+        }
+      }
+    }
+
+    // Scoped Game-Only Activation Card
+    item {
+      TacticalCard(
+        borderColor = if (state.overlaySettings.scopedGameOnly) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+        else MaterialTheme.colorScheme.outline
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Game-Only Activation",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+              text = "Overlay and keymapping only show & work when you launch the game from this app. Leaving or closing the game stops working immediately.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          Spacer(Modifier.width(8.dp))
+          Switch(
+            checked = state.overlaySettings.scopedGameOnly,
+            onCheckedChange = onScopedGameOnlyChange,
+            modifier = Modifier.testTag("scoped_game_only_switch")
+          )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          StatusPill(
+            label = when {
+              state.armedGamePackage != null && state.isGameInForeground -> "ACTIVE: ${state.armedGameName ?: "GAME"}"
+              state.armedGamePackage != null -> "WAITING: ${state.armedGameName ?: "GAME"}"
+              else -> "SESSION IDLE"
+            },
+            active = state.armedGamePackage != null,
+            activeColor = if (state.isGameInForeground) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary
+          )
+          if (state.armedGamePackage != null) {
+            OutlinedButton(
+              onClick = onStopSession,
+              modifier = Modifier.testTag("stop_game_session_btn")
+            ) {
+              Text("Stop Session", style = MaterialTheme.typography.labelLarge)
             }
           }
         }

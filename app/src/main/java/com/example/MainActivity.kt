@@ -113,37 +113,48 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  // Real physical keyboard capture while Editor "Assign Input" mode is active
+  // Real physical keyboard capture while Editor "Assign Input" or Cursor Toggle key capture is active
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-    if (viewModel.uiState.value.isCapturingBinding && event.action == KeyEvent.ACTION_DOWN) {
+    val st = viewModel.uiState.value
+    if ((st.isCapturingBinding || st.isCapturingCursorKey) && event.action == KeyEvent.ACTION_DOWN) {
       if (event.keyCode != KeyEvent.KEYCODE_BACK && event.keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
         event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN
       ) {
-        viewModel.bindSelectedNode(InputBinding.key(event.keyCode))
+        val binding = InputBinding.key(event.keyCode)
+        if (st.isCapturingCursorKey) {
+          viewModel.updateCursorToggleBinding(binding)
+        } else {
+          viewModel.bindSelectedNode(binding)
+        }
         return true
       }
     }
     return super.dispatchKeyEvent(event)
   }
 
-  // Real physical mouse button & scroll wheel capture while Editor "Assign Input" mode is active
+  // Real physical mouse button & scroll wheel capture while binding capture is active
   override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-    if (viewModel.uiState.value.isCapturingBinding) {
+    val st = viewModel.uiState.value
+    if (st.isCapturingBinding || st.isCapturingCursorKey) {
       when (ev.actionMasked) {
         MotionEvent.ACTION_BUTTON_PRESS -> {
           val btn = ev.actionButton
           if (btn != 0) {
-            viewModel.bindSelectedNode(InputBinding.mouseButton(btn))
+            val binding = InputBinding.mouseButton(btn)
+            if (st.isCapturingCursorKey) viewModel.updateCursorToggleBinding(binding)
+            else viewModel.bindSelectedNode(binding)
             return true
           }
         }
         MotionEvent.ACTION_SCROLL -> {
           val scrollY = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
           if (scrollY > 0f) {
-            viewModel.bindSelectedNode(InputBinding.scrollUp())
+            if (st.isCapturingCursorKey) viewModel.updateCursorToggleBinding(InputBinding.scrollUp())
+            else viewModel.bindSelectedNode(InputBinding.scrollUp())
             return true
           } else if (scrollY < 0f) {
-            viewModel.bindSelectedNode(InputBinding.scrollDown())
+            if (st.isCapturingCursorKey) viewModel.updateCursorToggleBinding(InputBinding.scrollDown())
+            else viewModel.bindSelectedNode(InputBinding.scrollDown())
             return true
           }
         }
@@ -153,13 +164,16 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-    if (viewModel.uiState.value.isCapturingBinding &&
+    val st = viewModel.uiState.value
+    if ((st.isCapturingBinding || st.isCapturingCursorKey) &&
       ev.actionMasked == MotionEvent.ACTION_DOWN &&
       (ev.source and android.view.InputDevice.SOURCE_MOUSE) == android.view.InputDevice.SOURCE_MOUSE
     ) {
       val btn = ev.buttonState
       if (btn != 0) {
-        viewModel.bindSelectedNode(InputBinding.mouseButton(btn))
+        val binding = InputBinding.mouseButton(btn)
+        if (st.isCapturingCursorKey) viewModel.updateCursorToggleBinding(binding)
+        else viewModel.bindSelectedNode(binding)
         return true
       }
     }
@@ -210,11 +224,11 @@ private fun KeyStrikeApp(viewModel: MainViewModel) {
     }
   }
 
-  BackHandler(enabled = state.isCapturingBinding || state.currentTab != AppTab.PROFILES) {
-    if (state.isCapturingBinding) {
-      viewModel.setCapturingBinding(false)
-    } else {
-      viewModel.selectTab(AppTab.PROFILES)
+  BackHandler(enabled = state.isCapturingBinding || state.isCapturingCursorKey || state.currentTab != AppTab.PROFILES) {
+    when {
+      state.isCapturingBinding -> viewModel.setCapturingBinding(false)
+      state.isCapturingCursorKey -> viewModel.setCapturingCursorKey(false)
+      else -> viewModel.selectTab(AppTab.PROFILES)
     }
   }
 
@@ -300,6 +314,12 @@ private fun KeyStrikeApp(viewModel: MainViewModel) {
           when (state.currentTab) {
             AppTab.PROFILES -> ProfilesScreen(
               state = state,
+              onSelectGame = viewModel::selectGame,
+              onAddGame = viewModel::addGame,
+              onDeleteGame = viewModel::deleteGame,
+              onRefreshInstalledApps = viewModel::loadInstalledApps,
+              onLaunchGame = viewModel::launchGameSession,
+              onStopSession = viewModel::stopGameSession,
               onActivateProfile = viewModel::activateProfile,
               onCreateProfile = viewModel::createProfile,
               onDuplicateProfile = viewModel::duplicateProfile,
@@ -314,8 +334,7 @@ private fun KeyStrikeApp(viewModel: MainViewModel) {
               onResetProfile = viewModel::resetActiveProfileToDefault,
               onOpenEditor = { viewModel.selectTab(AppTab.EDITOR) },
               onOpenSetup = { viewModel.selectTab(AppTab.SETUP) },
-              onToggleOverlay = viewModel::toggleOverlayService,
-              onLaunchGame = viewModel::launchFreeFire
+              onToggleOverlay = viewModel::toggleOverlayService
             )
 
             AppTab.EDITOR -> EditorScreen(
@@ -340,6 +359,9 @@ private fun KeyStrikeApp(viewModel: MainViewModel) {
               state = state,
               onUpdateMouseConfig = viewModel::updateMouseConfig,
               onUpdateMouseButtonMode = viewModel::updateMouseButtonMode,
+              onStartCursorKeyCapture = { viewModel.setCapturingCursorKey(true) },
+              onCancelCursorKeyCapture = { viewModel.setCapturingCursorKey(false) },
+              onBindCursorToggleKey = viewModel::updateCursorToggleBinding,
               onToggleCapture = viewModel::togglePointerCapture,
               onJumpToEditor = { viewModel.selectTab(AppTab.EDITOR) }
             )
@@ -349,6 +371,8 @@ private fun KeyStrikeApp(viewModel: MainViewModel) {
               onRefresh = viewModel::refreshSystemStatus,
               onToggleOverlay = viewModel::toggleOverlayService,
               onTogglePause = viewModel::toggleEnginePause,
+              onStopSession = viewModel::stopGameSession,
+              onScopedGameOnlyChange = viewModel::setScopedGameOnly,
               onOpacityChange = viewModel::setOverlayOpacity,
               onShowLabelsChange = viewModel::setShowKeyLabels,
               onAutoCollapseChange = viewModel::setAutoCollapse,

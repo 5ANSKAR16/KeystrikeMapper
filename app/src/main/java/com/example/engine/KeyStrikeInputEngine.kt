@@ -54,18 +54,29 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
   fun handleKeyEvent(event: KeyEvent): Boolean {
     val profile = EngineRuntimeBridge.activeProfile.value ?: return false
     val keyCode = event.keyCode
+    val allowed = EngineRuntimeBridge.isEngineAllowedToRun()
 
-    // Release / capture hotkey always intercepted if overlay is running
+    // Dedicated Cursor Hide/Show hotkey (works whenever session is active)
+    val cursorBind = profile.mouseConfig.cursorToggleBinding
     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
-      keyCode == profile.mouseConfig.releaseKeyCode &&
-      EngineRuntimeBridge.isOverlayRunning.value
+      cursorBind.type == BindingType.KEY && cursorBind.code == keyCode &&
+      allowed && EngineRuntimeBridge.isOverlayRunning.value
     ) {
-      val nowCaptured = EngineRuntimeBridge.togglePointerCapture()
-      EngineRuntimeBridge.recordAction(if (nowCaptured) "AIM LOCK" else "CURSOR FREE")
+      EngineRuntimeBridge.toggleCursorHidden()
       return true
     }
 
-    if (EngineRuntimeBridge.isPaused.value) return false
+    // Release / capture hotkey always intercepted if overlay is active in game
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+      keyCode == profile.mouseConfig.releaseKeyCode &&
+      allowed && EngineRuntimeBridge.isOverlayRunning.value
+    ) {
+      val nowCaptured = EngineRuntimeBridge.togglePointerCapture()
+      EngineRuntimeBridge.recordAction(if (nowCaptured) "CURSOR HIDDEN" else "CURSOR SHOWN")
+      return true
+    }
+
+    if (!allowed) return false
 
     // Check joystick directional bindings first
     val joystickNode = profile.nodes.firstOrNull { it.type == ControlType.JOYSTICK }
@@ -101,8 +112,19 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
   }
 
   fun handleMouseButton(button: Int, pressed: Boolean): Boolean {
-    if (EngineRuntimeBridge.isPaused.value) return false
+    val allowed = EngineRuntimeBridge.isEngineAllowedToRun()
     val profile = EngineRuntimeBridge.activeProfile.value ?: return false
+
+    // Dedicated Cursor Hide/Show mouse button hotkey
+    val cursorBind = profile.mouseConfig.cursorToggleBinding
+    if (pressed && cursorBind.type == BindingType.MOUSE_BUTTON && cursorBind.code == button &&
+      allowed && EngineRuntimeBridge.isOverlayRunning.value
+    ) {
+      EngineRuntimeBridge.toggleCursorHidden()
+      return true
+    }
+
+    if (!allowed) return false
 
     val matched = profile.nodes.filter { node ->
       (node.primaryBinding.type == BindingType.MOUSE_BUTTON && node.primaryBinding.code == button) ||
@@ -122,7 +144,7 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
   }
 
   fun handleScroll(scrollY: Float): Boolean {
-    if (EngineRuntimeBridge.isPaused.value || scrollY == 0f) return false
+    if (!EngineRuntimeBridge.isEngineAllowedToRun() || scrollY == 0f) return false
     val profile = EngineRuntimeBridge.activeProfile.value ?: return false
     val up = scrollY > 0f
     val targetType = if (up) BindingType.SCROLL_UP else BindingType.SCROLL_DOWN
@@ -141,7 +163,7 @@ class KeyStrikeInputEngine(private val service: AccessibilityService) {
   }
 
   fun handleMouseDelta(rawDx: Float, rawDy: Float) {
-    if (EngineRuntimeBridge.isPaused.value) return
+    if (!EngineRuntimeBridge.isEngineAllowedToRun()) return
     val profile = EngineRuntimeBridge.activeProfile.value ?: return
     val cfg = profile.mouseConfig
     if (!cfg.enabled) return

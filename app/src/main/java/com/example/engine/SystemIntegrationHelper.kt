@@ -6,11 +6,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import com.example.data.local.DefaultProfiles
+import com.example.data.model.InstalledAppInfo
 
 object SystemIntegrationHelper {
   private val freeFirePackages = listOf(
-    "com.dts.freefireth",
-    "com.dts.freefiremax"
+    DefaultProfiles.FREE_FIRE_PKG,
+    DefaultProfiles.FREE_FIRE_MAX_PKG
   )
 
   fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
@@ -49,13 +51,49 @@ object SystemIntegrationHelper {
     }
   }
 
-  fun launchFreeFire(context: Context): Boolean {
-    val pkg = findInstalledFreeFirePackage(context) ?: return false
-    val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+  fun isPackageInstalled(context: Context, packageName: String): Boolean {
+    if (packageName == DefaultProfiles.FREE_FIRE_PKG) {
+      return findInstalledFreeFirePackage(context) != null
+    }
+    return runCatching {
+      context.packageManager.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES)
+    }.isSuccess
+  }
+
+  fun queryInstalledLauncherApps(context: Context): List<InstalledAppInfo> {
+    val pm = context.packageManager
+    val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+      addCategory(Intent.CATEGORY_LAUNCHER)
+    }
+    val resolved = runCatching {
+      pm.queryIntentActivities(launcherIntent, 0)
+    }.getOrDefault(emptyList())
+
+    return resolved
+      .mapNotNull { info ->
+        val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+        if (pkg == context.packageName) return@mapNotNull null
+        val label = info.loadLabel(pm).toString().ifBlank { pkg }
+        InstalledAppInfo(packageName = pkg, label = label)
+      }
+      .distinctBy { it.packageName }
+      .sortedBy { it.label.lowercase() }
+  }
+
+  fun launchPackage(context: Context, packageName: String): Boolean {
+    val actualPkg = if (packageName == DefaultProfiles.FREE_FIRE_PKG) {
+      findInstalledFreeFirePackage(context) ?: packageName
+    } else packageName
+    val intent = context.packageManager.getLaunchIntentForPackage(actualPkg) ?: return false
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return runCatching {
       context.startActivity(intent)
       true
     }.getOrDefault(false)
+  }
+
+  fun launchFreeFire(context: Context): Boolean {
+    val pkg = findInstalledFreeFirePackage(context) ?: return false
+    return launchPackage(context, pkg)
   }
 }

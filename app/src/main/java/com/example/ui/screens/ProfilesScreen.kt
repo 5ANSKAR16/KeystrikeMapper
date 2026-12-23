@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.GameApp
 import com.example.data.model.MappingProfile
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.SectionHeader
@@ -76,6 +81,12 @@ import com.example.ui.viewmodel.MainUiState
 @Composable
 fun ProfilesScreen(
   state: MainUiState,
+  onSelectGame: (String) -> Unit,
+  onAddGame: (String, String) -> Unit,
+  onDeleteGame: (GameApp) -> Unit,
+  onRefreshInstalledApps: () -> Unit,
+  onLaunchGame: (GameApp) -> Unit,
+  onStopSession: () -> Unit,
   onActivateProfile: (String, Boolean) -> Unit,
   onCreateProfile: (String) -> Unit,
   onDuplicateProfile: (MappingProfile) -> Unit,
@@ -86,12 +97,14 @@ fun ProfilesScreen(
   onResetProfile: () -> Unit,
   onOpenEditor: () -> Unit,
   onOpenSetup: () -> Unit,
-  onToggleOverlay: () -> Unit,
-  onLaunchGame: () -> Unit
+  onToggleOverlay: () -> Unit
 ) {
   var showCreateDialog by remember { mutableStateOf(false) }
+  var showAddGameDialog by remember { mutableStateOf(false) }
   var renameTarget by remember { mutableStateOf<MappingProfile?>(null) }
   var deleteTarget by remember { mutableStateOf<MappingProfile?>(null) }
+  val selectedGame = state.selectedGame
+  val visibleProfiles = state.profilesForSelectedGame
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -138,13 +151,18 @@ fun ProfilesScreen(
             verticalAlignment = Alignment.CenterVertically
           ) {
             StatusPill(
-              label = if (state.isAccessibilityEnabled && state.hasOverlayPermission) "ENGINE READY" else "SETUP NEEDED",
-              active = state.isAccessibilityEnabled && state.hasOverlayPermission,
-              activeColor = MaterialTheme.colorScheme.tertiary,
+              label = when {
+                state.armedGamePackage != null && state.isGameInForeground -> "ACTIVE IN GAME"
+                state.armedGamePackage != null -> "ARMED"
+                state.isAccessibilityEnabled && state.hasOverlayPermission -> "ENGINE READY"
+                else -> "SETUP NEEDED"
+              },
+              active = state.armedGamePackage != null || (state.isAccessibilityEnabled && state.hasOverlayPermission),
+              activeColor = if (state.armedGamePackage != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
               inactiveColor = MaterialTheme.colorScheme.primary
             )
             Text(
-              text = "FREE FIRE",
+              text = (selectedGame?.name ?: "FREE FIRE").uppercase(),
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.secondary
             )
@@ -158,7 +176,7 @@ fun ProfilesScreen(
             )
             Text(
               text = state.activeProfile?.let { "Active: ${it.name} · ${it.nodes.size} mapped controls" }
-                ?: "Select a Free Fire profile to start mapping",
+                ?: "Select a game profile to start mapping",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
@@ -181,20 +199,113 @@ fun ProfilesScreen(
               Text("Open Editor", style = MaterialTheme.typography.labelLarge)
             }
             FilledTonalButton(
-              onClick = if (state.installedFreeFirePackage != null) onLaunchGame else onToggleOverlay,
+              onClick = {
+                if (state.armedGamePackage != null) {
+                  onStopSession()
+                } else if (selectedGame != null) {
+                  onLaunchGame(selectedGame)
+                } else {
+                  onToggleOverlay()
+                }
+              },
               modifier = Modifier.testTag("hero_secondary_action_btn"),
               contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
             ) {
               Icon(
-                if (state.installedFreeFirePackage != null) Icons.AutoMirrored.Filled.OpenInNew else Icons.Default.Layers,
+                if (state.armedGamePackage != null) Icons.Default.Close else Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
               )
               Spacer(Modifier.width(6.dp))
               Text(
-                if (state.installedFreeFirePackage != null) "Launch Game" else if (state.isOverlayRunning) "Stop HUD" else "Start HUD",
+                if (state.armedGamePackage != null) "Stop Session" else "Launch & Map",
                 style = MaterialTheme.typography.labelLarge
               )
+            }
+          }
+        }
+      }
+    }
+
+    // My Games Selector Deck + Add Game
+    item {
+      SectionHeader(
+        title = "My Games",
+        subtitle = "Only active when launched from KeyStrike",
+        trailing = {
+          FilledTonalButton(
+            onClick = {
+              onRefreshInstalledApps()
+              showAddGameDialog = true
+            },
+            modifier = Modifier.testTag("add_game_btn"),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+          ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Add Game", style = MaterialTheme.typography.labelLarge)
+          }
+        }
+      )
+    }
+
+    item {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        state.games.forEach { game ->
+          val isSelected = game.packageName == selectedGame?.packageName
+          val isArmed = game.packageName == state.armedGamePackage
+          Surface(
+            onClick = { onSelectGame(game.packageName) },
+            shape = RoundedCornerShape(12.dp),
+            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+            border = androidx.compose.foundation.BorderStroke(
+              width = if (isSelected) 1.5.dp else 1.dp,
+              color = if (isArmed) MaterialTheme.colorScheme.tertiary else if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
+            ),
+            modifier = Modifier.testTag("game_chip_${game.packageName}")
+          ) {
+            Row(
+              modifier = Modifier.padding(start = 12.dp, end = if (game.isBuiltIn) 12.dp else 4.dp, top = 8.dp, bottom = 8.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Icon(
+                Icons.Default.SportsEsports,
+                contentDescription = null,
+                tint = if (isArmed) MaterialTheme.colorScheme.tertiary else if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(Modifier.width(8.dp))
+              Column {
+                Text(
+                  text = game.name,
+                  style = MaterialTheme.typography.labelLarge,
+                  color = MaterialTheme.colorScheme.onBackground,
+                  maxLines = 1
+                )
+                Text(
+                  text = if (isArmed) "ARMED" else "${state.profiles.count { it.gamePackage == game.packageName }} layouts",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (isArmed) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+              if (!game.isBuiltIn) {
+                IconButton(
+                  onClick = { onDeleteGame(game) },
+                  modifier = Modifier.testTag("delete_game_${game.packageName}")
+                ) {
+                  Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Remove ${game.name}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                  )
+                }
+              }
             }
           }
         }
@@ -257,7 +368,7 @@ fun ProfilesScreen(
     // Profile Actions Header
     item {
       SectionHeader(
-        title = "Control Profiles",
+        title = "${selectedGame?.name ?: "Game"} Profiles",
         subtitle = "Saved locally on device with JSON sharing",
         trailing = {
           Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -286,7 +397,7 @@ fun ProfilesScreen(
     }
 
     // Profile Cards
-    items(state.profiles, key = { it.id }) { profile ->
+    items(visibleProfiles, key = { it.id }) { profile ->
       val isActive = profile.id == state.activeProfile?.id
       ProfileCard(
         profile = profile,
@@ -308,6 +419,15 @@ fun ProfilesScreen(
     item {
       Spacer(Modifier.height(16.dp))
     }
+  }
+
+  if (showAddGameDialog) {
+    AddGameDialog(
+      installedApps = state.installedApps,
+      existingPackages = state.games.map { it.packageName }.toSet(),
+      onAddGame = onAddGame,
+      onDismiss = { showAddGameDialog = false }
+    )
   }
 
   if (showCreateDialog) {

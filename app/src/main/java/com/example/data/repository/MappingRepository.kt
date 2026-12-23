@@ -8,6 +8,7 @@ import com.example.data.local.MappingMappers.toEntity
 import com.example.data.local.OverlayPreferences
 import com.example.data.local.ProfileJsonCodec
 import com.example.data.model.ControlNode
+import com.example.data.model.GameApp
 import com.example.data.model.MappingProfile
 import com.example.data.model.MouseLookConfig
 import com.example.data.model.OverlaySettings
@@ -19,6 +20,10 @@ class MappingRepository(context: Context) {
   private val dao = AppDatabase.getInstance(context).mappingDao()
   private val prefs = OverlayPreferences(context)
 
+  val gamesFlow: Flow<List<GameApp>> = dao.observeGames().map { rows ->
+    rows.map { it.toDomain() }
+  }
+
   val profilesFlow: Flow<List<MappingProfile>> = dao.observeProfilesWithNodes().map { rows ->
     rows.map { it.toDomain() }
   }
@@ -26,6 +31,9 @@ class MappingRepository(context: Context) {
   val overlaySettingsFlow: Flow<OverlaySettings> = prefs.settingsFlow
 
   suspend fun ensureSeeded() {
+    if (dao.countGames() == 0) {
+      DefaultProfiles.createSeedGames().forEach { dao.upsertGame(it.toEntity()) }
+    }
     if (dao.countProfiles() == 0) {
       DefaultProfiles.createSeedProfiles().forEach { profile ->
         dao.saveProfileWithNodes(
@@ -34,7 +42,37 @@ class MappingRepository(context: Context) {
         )
       }
       prefs.setActiveProfileId(DefaultProfiles.DEFAULT_ID)
+      prefs.setSelectedGamePackage(DefaultProfiles.FREE_FIRE_PKG)
     }
+  }
+
+  suspend fun addGame(packageName: String, name: String): GameApp {
+    val cleanPkg = packageName.trim()
+    val cleanName = name.trim().ifEmpty { cleanPkg.substringAfterLast('.') }
+    val game = GameApp(packageName = cleanPkg, name = cleanName, isBuiltIn = false)
+    dao.upsertGame(game.toEntity())
+    // Auto-create a starter layout for this new game
+    val starter = DefaultProfiles.buildDefaultProfile(
+      profileId = "profile_${UUID.randomUUID().toString().take(8)}",
+      name = "$cleanName Default"
+    ).copy(
+      subtitle = "Starter layout for $cleanName",
+      gamePackage = cleanPkg,
+      gameName = cleanName,
+      isDefault = false,
+      isActive = false
+    )
+    saveProfile(starter)
+    return game
+  }
+
+  suspend fun deleteGame(packageName: String) {
+    dao.deleteProfilesForGame(packageName)
+    dao.deleteGameByPackage(packageName)
+  }
+
+  suspend fun selectGame(packageName: String) {
+    prefs.setSelectedGamePackage(packageName)
   }
 
   suspend fun saveProfile(profile: MappingProfile) {
@@ -50,8 +88,12 @@ class MappingRepository(context: Context) {
     prefs.setActiveProfileId(profileId)
   }
 
-  suspend fun createProfile(name: String): MappingProfile {
-    val profile = DefaultProfiles.createNewBlankProfile(name.trim().ifEmpty { "Custom Layout" })
+  suspend fun createProfile(name: String, gamePackage: String, gameName: String): MappingProfile {
+    val profile = DefaultProfiles.createNewBlankProfile(
+      name = name.trim().ifEmpty { "Custom Layout" },
+      gamePackage = gamePackage,
+      gameName = gameName
+    )
     saveProfile(profile)
     return profile
   }
@@ -85,6 +127,9 @@ class MappingRepository(context: Context) {
 
   suspend fun resetProfileToDefault(profile: MappingProfile): MappingProfile {
     val fresh = DefaultProfiles.buildDefaultProfile(profile.id, profile.name).copy(
+      subtitle = "Default layout for ${profile.gameName}",
+      gamePackage = profile.gamePackage,
+      gameName = profile.gameName,
       isDefault = profile.isDefault,
       isActive = profile.isActive,
       updatedAt = System.currentTimeMillis()
@@ -107,8 +152,12 @@ class MappingRepository(context: Context) {
 
   fun exportProfileJson(profile: MappingProfile): String = ProfileJsonCodec.exportToJson(profile)
 
-  suspend fun importProfileJson(rawJson: String): Result<MappingProfile> {
-    val result = ProfileJsonCodec.importFromJson(rawJson)
+  suspend fun importProfileJson(rawJson: String, targetGame: GameApp?): Result<MappingProfile> {
+    val result = ProfileJsonCodec.importFromJson(rawJson).map { imported ->
+      if (targetGame != null) {
+        imported.copy(gamePackage = targetGame.packageName, gameName = targetGame.name)
+      } else imported
+    }
     result.onSuccess { saveProfile(it) }
     return result
   }
@@ -117,5 +166,6 @@ class MappingRepository(context: Context) {
   suspend fun updateShowKeyLabels(enabled: Boolean) = prefs.updateShowKeyLabels(enabled)
   suspend fun updateAutoCollapse(enabled: Boolean) = prefs.updateAutoCollapse(enabled)
   suspend fun updateCaptureMode(enabled: Boolean) = prefs.updateCaptureMode(enabled)
+  suspend fun updateScopedGameOnly(enabled: Boolean) = prefs.updateScopedGameOnly(enabled)
   suspend fun acceptDisclosure() = prefs.setDisclosureAccepted(true)
 }

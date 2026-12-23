@@ -4,11 +4,14 @@ import android.app.Application
 import android.view.KeyEvent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.DefaultProfiles
 import com.example.data.model.AspectPreset
 import com.example.data.model.ControlNode
 import com.example.data.model.ControlType
+import com.example.data.model.GameApp
 import com.example.data.model.HardwareDeviceInfo
 import com.example.data.model.InputBinding
+import com.example.data.model.InstalledAppInfo
 import com.example.data.model.MappingProfile
 import com.example.data.model.MouseActionMode
 import com.example.data.model.MouseLookConfig
@@ -20,6 +23,7 @@ import com.example.engine.EngineRuntimeBridge
 import com.example.engine.FloatingOverlayService
 import com.example.engine.HardwareDeviceMonitor
 import com.example.engine.SystemIntegrationHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -29,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class AppTab {
@@ -40,10 +45,14 @@ enum class AppTab {
 
 data class MainUiState(
   val currentTab: AppTab = AppTab.PROFILES,
+  val games: List<GameApp> = emptyList(),
+  val installedApps: List<InstalledAppInfo> = emptyList(),
+  val selectedGamePackage: String = DefaultProfiles.FREE_FIRE_PKG,
   val profiles: List<MappingProfile> = emptyList(),
   val activeProfileId: String? = null,
   val selectedNodeId: String? = null,
   val isCapturingBinding: Boolean = false,
+  val isCapturingCursorKey: Boolean = false,
   val overlaySettings: OverlaySettings = OverlaySettings(),
   val hardwareDevices: List<HardwareDeviceInfo> = emptyList(),
   val hasOverlayPermission: Boolean = false,
@@ -51,13 +60,27 @@ data class MainUiState(
   val isOverlayRunning: Boolean = false,
   val isPaused: Boolean = false,
   val isPointerCaptured: Boolean = false,
+  val isCursorHidden: Boolean = false,
+  val armedGamePackage: String? = null,
+  val armedGameName: String? = null,
+  val isGameInForeground: Boolean = false,
   val lastTriggeredAction: String? = null,
   val installedFreeFirePackage: String? = null,
   val isLoading: Boolean = true
 ) {
+  val selectedGame: GameApp?
+    get() = games.firstOrNull { it.packageName == selectedGamePackage } ?: games.firstOrNull()
+
+  val profilesForSelectedGame: List<MappingProfile>
+    get() {
+      val matching = profiles.filter { it.gamePackage == selectedGamePackage }
+      return matching.ifEmpty { profiles }
+    }
+
   val activeProfile: MappingProfile?
     get() = profiles.firstOrNull { it.id == activeProfileId }
-      ?: profiles.firstOrNull { it.isActive }
+      ?: profilesForSelectedGame.firstOrNull { it.isActive }
+      ?: profilesForSelectedGame.firstOrNull()
       ?: profiles.firstOrNull()
 
   val selectedNode: ControlNode?
@@ -83,6 +106,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   init {
     deviceMonitor.start()
     refreshSystemStatus()
+    loadInstalledApps()
 
     viewModelScope.launch {
       repository.ensureSeeded()
@@ -90,19 +114,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     viewModelScope.launch {
       combine(
+        repository.gamesFlow,
         repository.profilesFlow,
         repository.overlaySettingsFlow,
         deviceMonitor.devices
-      ) { profiles, settings, devices ->
-        Triple(profiles, settings, devices)
-      }.collectLatest { (profiles, settings, devices) ->
+      ) { games, profiles, settings, devices ->
+        Quad(games, profiles, settings, devices)
+      }.collectLatest { (games, profiles, settings, devices) ->
+        val selectedPkg = games.firstOrNull { it.packageName == settings.selectedGamePackage }?.packageName
+          ?: games.firstOrNull()?.packageName
+          ?: DefaultProfiles.FREE_FIRE_PKG
+
+        val gameProfiles = profiles.filter { it.gamePackage == selectedPkg }
         val active = profiles.firstOrNull { it.id == settings.activeProfileId }
-          ?: profiles.firstOrNull { it.isActive }
+          ?: gameProfiles.firstOrNull { it.isActive }
+          ?: gameProfiles.firstOrNull()
           ?: profiles.firstOrNull()
+
         EngineRuntimeBridge.updateProfiles(profiles, active)
         EngineRuntimeBridge.updateOverlaySettings(settings)
 
         _uiState.value = _uiState.value.copy(
+          games = games,
+          selectedGamePackage = selectedPkg,
           profiles = profiles,
           activeProfileId = active?.id,
           overlaySettings = settings,
@@ -142,6 +176,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     viewModelScope.launch {
+      EngineRuntimeBridge.isCursorHidden.collectLatest { hidden ->
+        _uiState.value = _uiState.value.copy(isCursorHidden = hidden)
+      }
+    }
+
+    viewModelScope.launch {
+      EngineRuntimeBridge.armedGamePackage.collectLatest { pkg ->
+        _uiState.value = _uiState.value.copy(armedGamePackage = pkg)
+      }
+    }
+
+    viewModelScope.launch {
+      EngineRuntimeBridge.armedGameName.collectLatest { name ->
+        _uiState.value = _uiState.value.copy(armedGameName = name)
+      }
+    }
+
+    viewModelScope.launch {
+      EngineRuntimeBridge.isGameInForeground.collectLatest { fg ->
+        _uiState.value = _uiState.value.copy(isGameInForeground = fg)
+      }
+    }
+
+    viewModelScope.launch {
       EngineRuntimeBridge.lastTriggeredAction.collectLatest { act ->
         _uiState.value = _uiState.value.copy(lastTriggeredAction = act)
       }
@@ -156,6 +214,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       }
     }
   }
+
+  private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
   override fun onCleared() {
     deviceMonitor.stop()
@@ -172,15 +232,105 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
   }
 
+  fun loadInstalledApps() {
+    viewModelScope.launch {
+      val apps = withContext(Dispatchers.IO) {
+        SystemIntegrationHelper.queryInstalledLauncherApps(getApplication())
+      }
+      _uiState.value = _uiState.value.copy(installedApps = apps)
+    }
+  }
+
   fun selectTab(tab: AppTab) {
     _uiState.value = _uiState.value.copy(
       currentTab = tab,
-      isCapturingBinding = false
+      isCapturingBinding = false,
+      isCapturingCursorKey = false
     )
   }
 
   fun toast(msg: String) {
     _messages.tryEmit(msg)
+  }
+
+  // Game Management & Scoped Launching
+  fun selectGame(packageName: String) {
+    viewModelScope.launch {
+      repository.selectGame(packageName)
+      val firstProfile = _uiState.value.profiles.firstOrNull { it.gamePackage == packageName }
+      if (firstProfile != null) {
+        repository.setActiveProfile(firstProfile.id)
+      }
+    }
+  }
+
+  fun addGame(packageName: String, name: String) {
+    viewModelScope.launch {
+      val game = repository.addGame(packageName, name)
+      repository.selectGame(game.packageName)
+      toast("Added ${game.name} with starter layout")
+    }
+  }
+
+  fun deleteGame(game: GameApp) {
+    if (game.isBuiltIn || _uiState.value.games.size <= 1) {
+      toast("Built-in Free Fire profile cannot be removed")
+      return
+    }
+    viewModelScope.launch {
+      if (_uiState.value.armedGamePackage == game.packageName) {
+        stopGameSession()
+      }
+      repository.deleteGame(game.packageName)
+      val fallback = _uiState.value.games.firstOrNull { it.packageName != game.packageName }
+      if (fallback != null) {
+        repository.selectGame(fallback.packageName)
+      }
+      toast("Removed ${game.name}")
+    }
+  }
+
+  fun isGameInstalled(packageName: String): Boolean =
+    SystemIntegrationHelper.isPackageInstalled(getApplication(), packageName)
+
+  fun launchGameSession(game: GameApp) {
+    val ctx = getApplication<Application>()
+    // Make sure active profile belongs to this game
+    val matching = _uiState.value.profiles.firstOrNull {
+      it.id == _uiState.value.activeProfileId && it.gamePackage == game.packageName
+    } ?: _uiState.value.profiles.firstOrNull { it.gamePackage == game.packageName }
+
+    if (matching != null) {
+      viewModelScope.launch { repository.setActiveProfile(matching.id) }
+      EngineRuntimeBridge.updateProfiles(_uiState.value.profiles, matching)
+    }
+
+    if (!SystemIntegrationHelper.isPackageInstalled(ctx, game.packageName)) {
+      toast("${game.name} is not installed on this device")
+      return
+    }
+
+    if (!SystemIntegrationHelper.hasOverlayPermission(ctx)) {
+      toast("Grant Display Over Other Apps permission first")
+      SystemIntegrationHelper.openOverlaySettings(ctx)
+      return
+    }
+
+    EngineRuntimeBridge.armGameSession(game.packageName, game.name)
+    FloatingOverlayService.start(ctx)
+    val launched = SystemIntegrationHelper.launchPackage(ctx, game.packageName)
+    if (launched) {
+      toast("Armed for ${game.name} · Stops automatically when closed")
+    } else {
+      EngineRuntimeBridge.disarmSession(stopOverlay = true)
+      toast("Could not launch ${game.name}")
+    }
+  }
+
+  fun stopGameSession() {
+    EngineRuntimeBridge.disarmSession(stopOverlay = true)
+    FloatingOverlayService.stop(getApplication())
+    toast("Game session stopped")
   }
 
   // Profile Management
@@ -200,8 +350,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun createProfile(name: String) {
+    val game = _uiState.value.selectedGame
     viewModelScope.launch {
-      val created = repository.createProfile(name)
+      val created = repository.createProfile(
+        name = name,
+        gamePackage = game?.packageName ?: DefaultProfiles.FREE_FIRE_PKG,
+        gameName = game?.name ?: "Free Fire"
+      )
       repository.setActiveProfile(created.id)
       toast("Created ${created.name}")
     }
@@ -238,7 +393,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       repository.resetProfileToDefault(active)
       _uiState.value = _uiState.value.copy(selectedNodeId = null)
-      toast("Layout reset to Free Fire defaults")
+      toast("Layout reset to defaults")
     }
   }
 
@@ -257,16 +412,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun exportActiveProfileJson(): String? {
-    val active = _uiState.value.activeProfile ?: return null
-    return repository.exportProfileJson(active)
-  }
-
   fun exportProfileJson(profile: MappingProfile): String = repository.exportProfileJson(profile)
 
   fun importProfileJson(rawJson: String) {
     viewModelScope.launch {
-      val result = repository.importProfileJson(rawJson)
+      val result = repository.importProfileJson(rawJson, _uiState.value.selectedGame)
       result.onSuccess { imported ->
         repository.setActiveProfile(imported.id)
         toast("Imported ${imported.name} (${imported.nodes.size} controls)")
@@ -285,7 +435,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun setCapturingBinding(capturing: Boolean) {
-    _uiState.value = _uiState.value.copy(isCapturingBinding = capturing)
+    _uiState.value = _uiState.value.copy(
+      isCapturingBinding = capturing,
+      isCapturingCursorKey = false
+    )
+  }
+
+  fun setCapturingCursorKey(capturing: Boolean) {
+    _uiState.value = _uiState.value.copy(
+      isCapturingCursorKey = capturing,
+      isCapturingBinding = false
+    )
   }
 
   fun addControlNode(type: ControlType) {
@@ -381,7 +541,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun updateNode(updated: ControlNode) {
-    // Immediate optimistic local update for silky-smooth dragging
     val profiles = _uiState.value.profiles.map { prof ->
       if (prof.id == updated.profileId) {
         prof.copy(nodes = prof.nodes.map { if (it.id == updated.id) updated else it })
@@ -446,6 +605,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     toast("Bound ${node.label} → ${binding.label}")
   }
 
+  fun updateCursorToggleBinding(binding: InputBinding) {
+    updateMouseConfig { it.copy(cursorToggleBinding = binding) }
+    _uiState.value = _uiState.value.copy(isCapturingCursorKey = false)
+    toast("Cursor hide/show key → ${binding.label}")
+  }
+
   fun saveActiveLayoutNow() {
     val active = _uiState.value.activeProfile ?: return
     viewModelScope.launch {
@@ -492,6 +657,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch { repository.updateAutoCollapse(enabled) }
   }
 
+  fun setScopedGameOnly(enabled: Boolean) {
+    viewModelScope.launch { repository.updateScopedGameOnly(enabled) }
+    if (!enabled) {
+      toast("Overlay can now run outside launched games")
+    } else {
+      toast("Strict mode: runs only inside launched games")
+    }
+  }
+
   fun acceptDisclosure() {
     viewModelScope.launch { repository.acceptDisclosure() }
   }
@@ -499,9 +673,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun toggleOverlayService() {
     val ctx = getApplication<Application>()
     if (_uiState.value.isOverlayRunning) {
-      FloatingOverlayService.stop(ctx)
-      toast("Floating overlay stopped")
+      stopGameSession()
     } else {
+      if (_uiState.value.overlaySettings.scopedGameOnly) {
+        val game = _uiState.value.selectedGame
+        if (game != null) {
+          launchGameSession(game)
+        } else {
+          toast("Add and launch a game to activate mapping")
+        }
+        return
+      }
       if (!SystemIntegrationHelper.hasOverlayPermission(ctx)) {
         toast("Grant Draw Over Apps permission first")
         SystemIntegrationHelper.openOverlaySettings(ctx)
@@ -519,17 +701,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun togglePointerCapture() {
     if (!_uiState.value.isOverlayRunning) {
-      toast("Start the floating overlay first")
+      toast("Launch a game first to toggle cursor hide/show")
       return
     }
-    val captured = EngineRuntimeBridge.togglePointerCapture()
-    toast(if (captured) "Mouse-look capture enabled" else "Cursor released")
+    val hidden = EngineRuntimeBridge.toggleCursorHidden()
+    toast(if (hidden) "Mouse cursor hidden" else "Mouse cursor visible")
   }
 
   fun launchFreeFire() {
-    val ok = SystemIntegrationHelper.launchFreeFire(getApplication())
-    if (!ok) {
-      toast("Free Fire is not installed on this device")
-    }
+    val ffGame = _uiState.value.games.firstOrNull {
+      it.packageName == DefaultProfiles.FREE_FIRE_PKG
+    } ?: GameApp(DefaultProfiles.FREE_FIRE_PKG, "Free Fire", isBuiltIn = true)
+    launchGameSession(ffGame)
   }
 }

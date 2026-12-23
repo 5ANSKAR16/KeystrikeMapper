@@ -20,8 +20,10 @@ class OverlayPreferences(private val context: Context) {
     val SHOW_KEY_LABELS = booleanPreferencesKey("show_key_labels")
     val AUTO_COLLAPSE = booleanPreferencesKey("auto_collapse")
     val CAPTURE_MODE = booleanPreferencesKey("capture_mode")
+    val SCOPED_GAME_ONLY = booleanPreferencesKey("scoped_game_only")
     val DISCLOSURE_ACCEPTED = booleanPreferencesKey("disclosure_accepted")
     val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
+    val SELECTED_GAME_PKG = stringPreferencesKey("selected_game_pkg")
   }
 
   val settingsFlow: Flow<OverlaySettings> = context.overlayDataStore.data.map { prefs ->
@@ -30,8 +32,10 @@ class OverlayPreferences(private val context: Context) {
       showKeyLabels = prefs[Keys.SHOW_KEY_LABELS] ?: true,
       autoCollapse = prefs[Keys.AUTO_COLLAPSE] ?: false,
       captureModeEnabled = prefs[Keys.CAPTURE_MODE] ?: false,
+      scopedGameOnly = prefs[Keys.SCOPED_GAME_ONLY] ?: true,
       disclosureAccepted = prefs[Keys.DISCLOSURE_ACCEPTED] ?: false,
-      activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID]
+      activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID],
+      selectedGamePackage = prefs[Keys.SELECTED_GAME_PKG] ?: DefaultProfiles.FREE_FIRE_PKG
     )
   }
 
@@ -51,11 +55,19 @@ class OverlayPreferences(private val context: Context) {
     context.overlayDataStore.edit { it[Keys.CAPTURE_MODE] = enabled }
   }
 
+  suspend fun updateScopedGameOnly(enabled: Boolean) {
+    context.overlayDataStore.edit { it[Keys.SCOPED_GAME_ONLY] = enabled }
+  }
+
   suspend fun setDisclosureAccepted(accepted: Boolean) {
     context.overlayDataStore.edit { it[Keys.DISCLOSURE_ACCEPTED] = accepted }
   }
 
   suspend fun setActiveProfileId(id: String) {
     context.overlayDataStore.edit { it[Keys.ACTIVE_PROFILE_ID] = id }
+  }
+
+  suspend fun setSelectedGamePackage(packageName: String) {
+    context.overlayDataStore.edit { it[Keys.SELECTED_GAME_PKG] = packageName }
   }
 }

@@ -9,6 +9,18 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface MappingDao {
+  @Query("SELECT * FROM games ORDER BY isBuiltIn DESC, addedAt ASC")
+  fun observeGames(): Flow<List<GameEntity>>
+
+  @Query("SELECT COUNT(*) FROM games")
+  suspend fun countGames(): Int
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertGame(game: GameEntity)
+
+  @Query("DELETE FROM games WHERE packageName = :packageName")
+  suspend fun deleteGameByPackage(packageName: String)
+
   @Transaction
   @Query("SELECT * FROM mapping_profiles ORDER BY isActive DESC, isDefault DESC, updatedAt DESC")
   fun observeProfilesWithNodes(): Flow<List<ProfileWithNodes>>
@@ -30,6 +42,9 @@ interface MappingDao {
 
   @Query("DELETE FROM mapping_profiles WHERE id = :profileId")
   suspend fun deleteProfileById(profileId: String)
+
+  @Query("DELETE FROM mapping_profiles WHERE gamePackage = :packageName")
+  suspend fun deleteProfilesForGame(packageName: String)
 
   @Query("UPDATE mapping_profiles SET isActive = CASE WHEN id = :profileId THEN 1 ELSE 0 END")
   suspend fun setActiveProfile(profileId: String)

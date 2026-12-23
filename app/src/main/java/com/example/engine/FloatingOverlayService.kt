@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -105,37 +106,67 @@ class FloatingOverlayService : Service() {
 
   private fun observeRuntimeState() {
     serviceScope.launch {
+      var seenSignal = EngineRuntimeBridge.stopOverlaySignal.value
+      EngineRuntimeBridge.stopOverlaySignal.collect { signal ->
+        if (signal > seenSignal) {
+          seenSignal = signal
+          stopSelf()
+        }
+      }
+    }
+
+    serviceScope.launch {
       combine(
         EngineRuntimeBridge.activeProfile,
         EngineRuntimeBridge.overlaySettings,
         EngineRuntimeBridge.isPaused,
-        EngineRuntimeBridge.isPointerCaptured,
-        EngineRuntimeBridge.isAccessibilityConnected
-      ) { profile, settings, paused, captured, serviceReady ->
-        OverlayVisualState(profile, settings.overlayOpacity, settings.showKeyLabels, paused, captured, serviceReady)
+        EngineRuntimeBridge.isCursorHidden,
+        EngineRuntimeBridge.isGameInForeground
+      ) { profile, settings, paused, cursorHidden, inGame ->
+        OverlayVisualState(
+          profile = profile,
+          opacity = settings.overlayOpacity,
+          showLabels = settings.showKeyLabels,
+          scopedOnly = settings.scopedGameOnly,
+          paused = paused,
+          cursorHidden = cursorHidden,
+          inGame = inGame,
+          serviceReady = EngineRuntimeBridge.isAccessibilityConnected.value
+        )
       }.collect { state ->
+        val showOverlayNow = !state.scopedOnly || state.inGame
+        pillView?.visibility = if (showOverlayNow) View.VISIBLE else View.GONE
+        labelsOverlayView?.visibility = if (showOverlayNow) View.VISIBLE else View.GONE
+
         labelsOverlayView?.applyState(state.profile, state.showLabels, state.opacity, state.paused)
         pillView?.alpha = state.opacity.coerceIn(0.45f, 1.0f)
 
         val dotColor = when {
           !state.serviceReady -> Color.parseColor("#FF4D5E")
           state.paused -> Color.parseColor("#8A96A8")
-          state.captured -> Color.parseColor("#00E5FF")
+          state.cursorHidden -> Color.parseColor("#00E5FF")
           else -> Color.parseColor("#22E58B")
         }
         (pillStatusDot?.background as? GradientDrawable)?.setColor(dotColor)
 
         pillTitle?.text = when {
           state.paused -> "PAUSED"
-          state.captured -> "AIM LOCK"
-          else -> state.profile?.name?.take(10)?.uppercase() ?: "KEYSTRIKE"
+          state.cursorHidden -> "CURSOR OFF"
+          else -> (EngineRuntimeBridge.armedGameName.value ?: state.profile?.name)
+            ?.take(10)?.uppercase() ?: "KEYSTRIKE"
         }
-        captureToggleBtn?.text = if (state.captured) "FREE" else "LOCK"
+        captureToggleBtn?.text = if (state.cursorHidden) "SHOW" else "HIDE"
         pauseToggleBtn?.text = if (state.paused) "PLAY" else "PAUSE"
 
-        if (state.captured && !state.paused) {
+        if (showOverlayNow && state.cursorHidden && !state.paused) {
           attachCaptureLayer()
+          captureView?.let { v ->
+            v.pointerIcon = PointerIcon.getSystemIcon(this@FloatingOverlayService, PointerIcon.TYPE_NULL)
+          }
         } else {
+          captureView?.let { v ->
+            v.pointerIcon = PointerIcon.getSystemIcon(this@FloatingOverlayService, PointerIcon.TYPE_ARROW)
+          }
           removeCaptureLayer()
         }
       }
@@ -146,8 +177,10 @@ class FloatingOverlayService : Service() {
     val profile: com.example.data.model.MappingProfile?,
     val opacity: Float,
     val showLabels: Boolean,
+    val scopedOnly: Boolean,
     val paused: Boolean,
-    val captured: Boolean,
+    val cursorHidden: Boolean,
+    val inGame: Boolean,
     val serviceReady: Boolean
   )
 
@@ -225,8 +258,8 @@ class FloatingOverlayService : Service() {
       setPadding(0, dp(6), 0, 0)
     }
 
-    captureToggleBtn = makePillChip("LOCK", "#00E5FF") {
-      EngineRuntimeBridge.togglePointerCapture()
+    captureToggleBtn = makePillChip("HIDE", "#00E5FF") {
+      EngineRuntimeBridge.toggleCursorHidden()
     }
     pauseToggleBtn = makePillChip("PAUSE", "#FFB300") {
       EngineRuntimeBridge.togglePaused()
@@ -239,7 +272,7 @@ class FloatingOverlayService : Service() {
       startActivity(launch)
     }
     val closeBtn = makePillChip("OFF", "#FF4D5E") {
-      stopSelf()
+      EngineRuntimeBridge.disarmSession(stopOverlay = true)
     }
 
     actions.addView(captureToggleBtn)
@@ -337,6 +370,7 @@ class FloatingOverlayService : Service() {
 
       override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           isFocusable = true
           isFocusableInTouchMode = true

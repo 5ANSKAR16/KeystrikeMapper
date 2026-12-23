@@ -136,6 +136,7 @@ data class MouseLookConfig(
   val invertY: Boolean = false,
   val scrollSensitivity: Float = 1.0f,
   val releaseKeyCode: Int = KeyEvent.KEYCODE_ESCAPE,
+  val cursorToggleBinding: InputBinding = InputBinding.key(KeyEvent.KEYCODE_F2),
   val regionLeft: Float = 0.42f,
   val regionTop: Float = 0.12f,
   val regionRight: Float = 0.96f,
@@ -166,10 +167,25 @@ data class ControlNode(
 )
 
 @JsonClass(generateAdapter = true)
+data class GameApp(
+  val packageName: String,
+  val name: String,
+  val isBuiltIn: Boolean = false,
+  val addedAt: Long = System.currentTimeMillis()
+)
+
+data class InstalledAppInfo(
+  val packageName: String,
+  val label: String
+)
+
+@JsonClass(generateAdapter = true)
 data class MappingProfile(
   val id: String,
   val name: String,
   val subtitle: String = "Free Fire Layout",
+  val gamePackage: String = "com.dts.freefireth",
+  val gameName: String = "Free Fire",
   val isDefault: Boolean = false,
   val isActive: Boolean = false,
   val aspectPreset: AspectPreset = AspectPreset.RATIO_20_9,
@@ -192,8 +208,10 @@ data class OverlaySettings(
   val showKeyLabels: Boolean = true,
   val autoCollapse: Boolean = false,
   val captureModeEnabled: Boolean = false,
+  val scopedGameOnly: Boolean = true,
   val disclosureAccepted: Boolean = false,
-  val activeProfileId: String? = null
+  val activeProfileId: String? = null,
+  val selectedGamePackage: String = "com.dts.freefireth"
 )
 
 data class HardwareDeviceInfo(
@@ -237,7 +255,22 @@ object PresetBindings {
     InputBinding.key(KeyEvent.KEYCODE_TAB),
     InputBinding.key(KeyEvent.KEYCODE_ESCAPE),
     InputBinding.key(KeyEvent.KEYCODE_F1),
-    InputBinding.key(KeyEvent.KEYCODE_F2)
+    InputBinding.key(KeyEvent.KEYCODE_F2),
+    InputBinding.key(KeyEvent.KEYCODE_F3),
+    InputBinding.key(KeyEvent.KEYCODE_F4)
+  )
+
+  val cursorToggleOptions: List<InputBinding> = listOf(
+    InputBinding.key(KeyEvent.KEYCODE_F2),
+    InputBinding.key(KeyEvent.KEYCODE_GRAVE),
+    InputBinding.key(KeyEvent.KEYCODE_F1),
+    InputBinding.key(KeyEvent.KEYCODE_F3),
+    InputBinding.key(KeyEvent.KEYCODE_ESCAPE),
+    InputBinding.key(KeyEvent.KEYCODE_CTRL_RIGHT),
+    InputBinding.key(KeyEvent.KEYCODE_ALT_RIGHT),
+    InputBinding.mouseButton(InputBinding.MOUSE_MIDDLE),
+    InputBinding.mouseButton(InputBinding.MOUSE_BACK),
+    InputBinding.mouseButton(InputBinding.MOUSE_FORWARD)
   )
 
   val releaseKeyOptions: List<Pair<Int, String>> = listOf(

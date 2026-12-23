@@ -18,6 +18,16 @@ object DefaultProfiles {
   const val CUSTOM_1_ID = "profile_ff_rusher"
   const val CUSTOM_2_ID = "profile_ff_sniper"
   const val CUSTOM_3_ID = "profile_ff_tablet"
+  const val FREE_FIRE_PKG = "com.dts.freefireth"
+  const val FREE_FIRE_MAX_PKG = "com.dts.freefiremax"
+
+  fun createSeedGames(): List<com.example.data.model.GameApp> = listOf(
+    com.example.data.model.GameApp(
+      packageName = FREE_FIRE_PKG,
+      name = "Free Fire",
+      isBuiltIn = true
+    )
+  )
 
   fun createSeedProfiles(): List<MappingProfile> = listOf(
     buildDefaultProfile(),
@@ -443,12 +453,18 @@ object DefaultProfiles {
     )
   }
 
-  fun createNewBlankProfile(name: String): MappingProfile {
+  fun createNewBlankProfile(
+    name: String,
+    gamePackage: String = FREE_FIRE_PKG,
+    gameName: String = "Free Fire"
+  ): MappingProfile {
     val newId = "profile_${UUID.randomUUID().toString().take(8)}"
     return MappingProfile(
       id = newId,
       name = name,
-      subtitle = "Custom Free Fire Profile",
+      subtitle = "Custom $gameName Profile",
+      gamePackage = gamePackage,
+      gameName = gameName,
       isDefault = false,
       isActive = false,
       aspectPreset = AspectPreset.RATIO_20_9,

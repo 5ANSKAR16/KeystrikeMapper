@@ -19,11 +19,21 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 
+@Entity(tableName = "games")
+data class GameEntity(
+  @PrimaryKey val packageName: String,
+  val name: String,
+  val isBuiltIn: Boolean,
+  val addedAt: Long
+)
+
 @Entity(tableName = "mapping_profiles")
 data class MappingProfileEntity(
   @PrimaryKey val id: String,
   val name: String,
   val subtitle: String,
+  val gamePackage: String,
+  val gameName: String,
   val isDefault: Boolean,
   val isActive: Boolean,
   val aspectPreset: String,
@@ -85,10 +95,26 @@ object MappingMappers {
   private val bindingListType = Types.newParameterizedType(List::class.java, InputBinding::class.java)
   private val bindingListAdapter = moshi.adapter<List<InputBinding>>(bindingListType)
 
+  fun com.example.data.model.GameApp.toEntity(): GameEntity = GameEntity(
+    packageName = packageName,
+    name = name,
+    isBuiltIn = isBuiltIn,
+    addedAt = addedAt
+  )
+
+  fun GameEntity.toDomain(): com.example.data.model.GameApp = com.example.data.model.GameApp(
+    packageName = packageName,
+    name = name,
+    isBuiltIn = isBuiltIn,
+    addedAt = addedAt
+  )
+
   fun MappingProfile.toEntity(): MappingProfileEntity = MappingProfileEntity(
     id = id,
     name = name,
     subtitle = subtitle,
+    gamePackage = gamePackage,
+    gameName = gameName,
     isDefault = isDefault,
     isActive = isActive,
     aspectPreset = aspectPreset.name,
@@ -131,6 +157,8 @@ object MappingMappers {
       id = profile.id,
       name = profile.name,
       subtitle = profile.subtitle,
+      gamePackage = profile.gamePackage,
+      gameName = profile.gameName,
       isDefault = profile.isDefault,
       isActive = profile.isActive,
       aspectPreset = parsedAspect,

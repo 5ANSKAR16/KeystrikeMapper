@@ -23,11 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -35,6 +38,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -52,11 +56,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AccelCurve
 import com.example.data.model.ControlType
+import com.example.data.model.InputBinding
 import com.example.data.model.MouseActionMode
 import com.example.data.model.MouseLookConfig
 import com.example.data.model.PresetBindings
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusPill
 import com.example.ui.components.TacticalCard
 import com.example.ui.theme.HudCyan
 import com.example.ui.theme.ObsidianBg
@@ -68,6 +74,9 @@ fun MouseScreen(
   state: MainUiState,
   onUpdateMouseConfig: ((MouseLookConfig) -> MouseLookConfig) -> Unit,
   onUpdateMouseButtonMode: (ControlType, MouseActionMode, Boolean?) -> Unit,
+  onStartCursorKeyCapture: () -> Unit,
+  onCancelCursorKeyCapture: () -> Unit,
+  onBindCursorToggleKey: (InputBinding) -> Unit,
   onToggleCapture: () -> Unit,
   onJumpToEditor: () -> Unit
 ) {
@@ -138,18 +147,18 @@ fun MouseScreen(
               .weight(1f)
               .testTag("mouse_capture_toggle_btn"),
             colors = ButtonDefaults.buttonColors(
-              containerColor = if (state.isPointerCaptured) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-              contentColor = if (state.isPointerCaptured) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary
+              containerColor = if (state.isCursorHidden) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+              contentColor = if (state.isCursorHidden) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary
             )
           ) {
             Icon(
-              if (state.isPointerCaptured) Icons.Default.Lock else Icons.Default.LockOpen,
+              if (state.isCursorHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
               contentDescription = null,
               modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(6.dp))
             Text(
-              if (state.isPointerCaptured) "Release Pointer" else "Capture Pointer",
+              if (state.isCursorHidden) "Show Cursor" else "Hide Cursor",
               style = MaterialTheme.typography.labelLarge
             )
           }
@@ -158,6 +167,88 @@ fun MouseScreen(
             modifier = Modifier.testTag("mouse_reset_btn")
           ) {
             Icon(Icons.Default.RestartAlt, contentDescription = "Reset mouse tuning")
+          }
+        }
+      }
+    }
+
+    // Dedicated Cursor Hide / Show Toggle Hotkey Card
+    item {
+      TacticalCard(
+        borderColor = if (state.isCapturingCursorKey) MaterialTheme.colorScheme.secondary
+        else MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "CURSOR HIDE / SHOW BUTTON",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+              text = "Press once to hide cursor & lock aim. Press again to show cursor.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          Spacer(Modifier.width(8.dp))
+          StatusPill(
+            label = if (state.isCursorHidden) "HIDDEN" else "VISIBLE",
+            active = state.isCursorHidden,
+            activeColor = MaterialTheme.colorScheme.secondary,
+            inactiveColor = MaterialTheme.colorScheme.tertiary
+          )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          KeycapBadge(
+            text = cfg.cursorToggleBinding.label,
+            accent = MaterialTheme.colorScheme.secondary
+          )
+          Button(
+            onClick = if (state.isCapturingCursorKey) onCancelCursorKeyCapture else onStartCursorKeyCapture,
+            modifier = Modifier
+              .weight(1f)
+              .testTag("capture_cursor_toggle_key_btn"),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = if (state.isCapturingCursorKey) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+              contentColor = if (state.isCapturingCursorKey) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary
+            )
+          ) {
+            Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+              if (state.isCapturingCursorKey) "Press Key / Mouse..." else "Set Custom Button",
+              style = MaterialTheme.typography.labelLarge
+            )
+          }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          PresetBindings.cursorToggleOptions.forEach { binding ->
+            val selected = cfg.cursorToggleBinding.type == binding.type && cfg.cursorToggleBinding.code == binding.code
+            FilterChip(
+              selected = selected,
+              onClick = { onBindCursorToggleKey(binding) },
+              label = { Text(binding.label, style = MaterialTheme.typography.labelSmall) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.secondary
+              )
+            )
           }
         }
       }
