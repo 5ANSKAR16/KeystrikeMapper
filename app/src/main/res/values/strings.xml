@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">KeyStrike Mapper</string>
+    <string name="app_name">KeyStrike Mapper v2</string>
     <string name="accessibility_service_label">KeyStrike Input Engine</string>
     <string name="accessibility_service_description">Translates connected USB or Bluetooth keyboard and mouse inputs into configured touchscreen actions for Free Fire through Android Accessibility gestures. Only active when enabled by the user.</string>
     <string name="nav_profiles">Profiles</string>
